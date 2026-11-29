@@ -37,7 +37,8 @@ def card_html(metric: Metric) -> str:
     change_html = f'<div class="mr-change {tone}">{escape(change)}</div>' if change else ""
     note = f'<div class="mr-note">{escape(metric.note)}</div>' if metric.note else ""
     spark = sparkline_svg(metric.series) if metric.value is not None else ""
-    return (f'<div class="mr-card"><div class="mr-label">{escape(metric.label)}</div>'
+    alert = f" mr-card-{metric.tone}" if metric.tone in ("warn", "bad") else ""
+    return (f'<div class="mr-card{alert}"><div class="mr-label">{escape(metric.label)}</div>'
             f'<div class="mr-value">{value}{detail}</div>{change_html}{note}{spark}</div>')
 
 
@@ -128,9 +129,15 @@ def calendar_html(days) -> str:
                        f'title="{escape(f"{row.date:%a %d %b}: {text}")}"></span>')
     names = _month_labels(days)
     labels = "".join(f"<span>{escape(name)}</span>" for name in names)
-    return (f'<div class="mr-cal-wrap">'
-            f'<div class="mr-cal-labels" style="grid-template-columns: repeat({len(names)}, 14px)">'
-            f'{labels}</div><div class="mr-cal">{"".join(squares)}</div></div>')
+    past = days[played]
+    trained = int((past["minutes"] > 0).sum() + ((past["minutes"] <= 0)
+                  & (past.get("activities", 0) > 0)).sum()) if len(past) else 0
+    summary = escape(f"{trained} training days out of {len(past)}, "
+                     f"{past['date'].min():%d %b} to {past['date'].max():%d %b}") if len(past) else ""
+    return (f'<div class="mr-cal-wrap" role="img" aria-label="{summary}">'
+            f'<div class="mr-cal-labels" aria-hidden="true" '
+            f'style="grid-template-columns: repeat({len(names)}, 14px)">'
+            f'{labels}</div><div class="mr-cal" aria-hidden="true">{"".join(squares)}</div></div>')
 
 
 def readiness_html(ready: dict | None) -> str:

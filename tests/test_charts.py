@@ -1,6 +1,6 @@
 import pandas as pd
 
-from myrun.ui import charts
+from myrun.ui import charts, theme
 
 
 def test_load_bars_has_one_bar_per_week():
@@ -107,7 +107,7 @@ def test_intensity_bars_stack_three_named_series_without_own_colours():
     fig = charts.intensity_bars(weekly)
     assert [t.name for t in fig.data] == ["easy", "steady", "hard"]
     assert fig.layout.barmode == "stack"
-    assert all(t.marker.color is None for t in fig.data)
+    assert [t.marker.color for t in fig.data] == list(theme.PALETTE[:3])   # theme colours only
 
 
 def test_easy_pace_line_reads_as_pace_with_faster_at_the_top():
@@ -117,4 +117,4 @@ def test_easy_pace_line_reads_as_pace_with_faster_at_the_top():
     assert list(fig.data[0].y) == [5.75, 5.5]                   # weeks without an easy run left out
     assert fig.layout.yaxis.autorange == "reversed"
     assert "5:30" in list(fig.layout.yaxis.ticktext)
-    assert fig.data[0].line.color is None
+    assert fig.data[0].line.color == theme.PALETTE[0]

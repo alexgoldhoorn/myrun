@@ -98,7 +98,7 @@ def test_calendar_has_month_labels_per_week_column_and_outlines_today():
     days = pd.DataFrame({"date": pd.date_range("2026-09-28", periods=21),
                          "minutes": [0.0] * 17 + [float("nan")] * 4})
     html = cards.calendar_html(days)
-    assert '<div class="mr-cal-wrap"><div class="mr-cal-labels" ' in html
+    assert '<div class="mr-cal-wrap" role="img"' in html and '<div class="mr-cal-labels" ' in html
     assert 'style="grid-template-columns: repeat(3, 14px)"' in html
     assert "<span>Oct</span><span></span><span></span></div>" in html     # 1 Oct is in week 0
     assert html.count("mr-day-today") == 1
@@ -109,3 +109,19 @@ def test_row_html_only_two_card_rows_get_the_two_column_class():
     one, two, three = (Metric(k, k, 1.0, None, "km") for k in "abc")
     assert "mr-row-2" not in cards.row_html([one])
     assert "mr-row-2" not in cards.row_html([one, two, three])
+
+
+def test_a_warning_or_bad_card_is_marked_as_a_whole_not_only_its_text():
+    bad = cards.card_html(Metric("load_ratio", "Load", 1.57, 1.1, "ratio", tone="bad"))
+    good = cards.card_html(Metric("load_ratio", "Load", 1.0, 1.1, "ratio", tone="good"))
+    assert 'class="mr-card mr-card-bad"' in bad and 'class="mr-card"' in good
+
+
+def test_calendar_tells_a_screen_reader_how_many_days_were_trained():
+    import pandas as pd
+    days = pd.DataFrame({"date": pd.date_range("2026-09-28", periods=5),
+                         "minutes": [0.0, 30.0, 0.0, 45.0, float("nan")],
+                         "activities": [0, 1, 1, 1, 0]})
+    html = cards.calendar_html(days)
+    assert 'role="img" aria-label="3 training days out of 4, 28 Sep to 01 Oct"' in html
+    assert html.count('aria-hidden="true"') == 2

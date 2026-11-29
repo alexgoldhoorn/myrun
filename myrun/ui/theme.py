@@ -2,13 +2,14 @@
 
 Fonts, radius, colours and the chart palette live in .streamlit/config.toml, which
 Streamlit applies to its own widgets and to Plotly charts. This module only adds what
-the config cannot express. Chart builders must not set trace colours: the palette
-comes from the theme, in light and in dark.
+the config cannot express. Chart builders must not set trace colours: style() gives each
+series a placeholder that Streamlit turns into the theme's palette, in light and in dark.
 """
 
 from __future__ import annotations
 
 import plotly.graph_objects as go
+import plotly.io as pio
 import streamlit as st
 
 MARGIN = {"l": 10, "r": 10, "t": 10, "b": 10}
@@ -17,10 +18,10 @@ TONE_CLASS = {"neutral": "mr-neutral", "good": "mr-good", "warn": "mr-warn", "ba
 # name: (light, dark)
 COLOURS = {
     "surface": ("#ffffff", "#212529"), "border": ("#dee2e6", "#373b3e"),
-    "muted": ("#6c757d", "#9aa4b1"), "text": ("#212529", "#e9ecef"),
-    "line": ("#2a78d6", "#3987e5"), "good": ("#16a34a", "#22c55e"),
+    "muted": ("#5c636a", "#9aa4b1"), "text": ("#212529", "#e9ecef"),
+    "line": ("#2a78d6", "#3987e5"), "good": ("#15803d", "#22c55e"),
     "warn": ("#b45309", "#fbbf24"), "bad": ("#dc2626", "#f87171"),
-    "neutral": ("#6c757d", "#9aa4b1"),
+    "neutral": ("#5c636a", "#9aa4b1"),
 }
 
 
@@ -63,7 +64,7 @@ _RULES = """
 .mr-strip strong { color: var(--mr-text); }
 .mr-cal { display: grid; grid-template-rows: repeat(7, 14px); grid-auto-flow: column;
           grid-auto-columns: 14px; gap: 3px; margin: 0.25rem 0 1rem 0; }
-.mr-cal-labels { display: grid; gap: 3px; font-size: .65rem; color: var(--mr-muted);
+.mr-cal-labels { display: grid; gap: 3px; font-size: .72rem; color: var(--mr-muted);
                  margin-top: 0.25rem; white-space: nowrap; }
 .mr-cal-wrap .mr-cal { margin-top: 3px; }
 .mr-day { border-radius: 3px; background: var(--mr-border); }
@@ -75,7 +76,7 @@ _RULES = """
 .mr-compact { min-height: 0; padding-bottom: 0.75rem; }
 .mr-compact .mr-value { font-size: 1.35rem; white-space: nowrap; }
 .mr-links { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 0.75rem 0; }
-.mr-link { border: 1px solid var(--mr-border); border-radius: 0.5rem; padding: 0.35rem 0.8rem;
+.mr-link { border: 1px solid var(--mr-border); border-radius: 0.5rem; padding: 0.6rem 0.9rem;
            background: var(--mr-surface); color: var(--mr-text) !important; font-size: 0.9rem;
            text-decoration: none !important; white-space: nowrap; }
 .mr-link:hover { border-color: var(--mr-line); color: var(--mr-line) !important; }
@@ -97,10 +98,25 @@ _RULES = """
 }
 .st-key-mr-phone-nav { display: none; }
 @media (max-width: 767.98px) {
+  /* Streamlit's header covers the first ~60px: start the page below it, or the
+     phone nav row sits under the header and cannot be tapped */
+  .block-container { padding-top: 4.25rem; }
   .st-key-mr-phone-nav { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .5rem; }
+  .st-key-mr-phone-nav a { min-height: 44px; display: flex; align-items: center; }
 }
-h1 { font-weight: 650; letter-spacing: -0.01em; }
-h3 { font-size: 1.05rem; font-weight: 600; margin-top: 0.5rem; }
+/* .stApp raises specificity over Streamlit's own heading rules, which otherwise win */
+.stApp [data-testid="stHeading"] h1 { font-weight: 650; letter-spacing: -0.01em; }
+.stApp [data-testid="stHeading"] h2 { font-size: 1.3rem; font-weight: 650; margin-top: 0.75rem;
+                                      padding-bottom: 0.25rem; }
+.stApp [data-testid="stHeading"] h3 { font-size: 1.05rem; font-weight: 600; margin-top: 0.25rem; }
+.stApp [data-testid="stCaptionContainer"] { color: var(--mr-muted); }
+.stApp [data-testid="stCaptionContainer"] p { max-width: 75ch; }
+.stApp a:focus-visible { outline: 2px solid var(--mr-line); outline-offset: 2px; }
+.mr-card.mr-card-warn { border-color: var(--mr-warn); }
+.mr-card.mr-card-bad { border-color: var(--mr-bad); }
+.mr-card.mr-card-warn, .mr-card.mr-card-bad { border-width: 1.5px; }
+.mr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+         white-space: nowrap; }
 """
 
 
@@ -112,10 +128,46 @@ def apply() -> None:
     st.markdown(f"<style>{CSS}</style>", unsafe_allow_html=True)
 
 
+def _palette() -> tuple[str, ...]:
+    """Streamlit's placeholder colours for the theme palette.
+
+    Streamlit's frontend swaps these (#000001, #000002, ...) for `chartCategoricalColors`
+    of the theme on show, light or dark, but only where a trace carries one. Plotly Express
+    copies them onto its traces; a go.Figure trace without a colour gets Plotly's own blue."""
+    try:
+        from streamlit.elements.lib.streamlit_plotly_theme import configure_streamlit_plotly_theme
+        configure_streamlit_plotly_theme()
+        return tuple(pio.templates["streamlit"].layout.colorway)
+    except (ImportError, KeyError):            # a Streamlit that moved it: the known values
+        return tuple(f"#{i:06x}" for i in range(1, 11))
+
+
+PALETTE = _palette()
+
+
+def _colour_series(fig: go.Figure) -> None:
+    """One palette colour per series, in order of first appearance; traces sharing a
+    legend group (a fitted line, the rows of a subplot chart) share it. A trace that
+    already has a colour is left alone."""
+    colours: dict[str, str] = {}
+    for i, trace in enumerate(fig.data):
+        marker, line = getattr(trace, "marker", None), getattr(trace, "line", None)
+        if (marker is not None and marker.color is not None) or (line is not None and line.color is not None):
+            continue
+        key = trace.legendgroup or trace.name or f"#{i}"
+        colour = colours.setdefault(key, PALETTE[len(colours) % len(PALETTE)])
+        if marker is not None:
+            trace.marker.color = colour
+        if line is not None:
+            trace.line.color = colour
+
+
 def style(fig: go.Figure, height: int | None = None) -> go.Figure:
-    """The shared chart layout. Colours and fonts are left to the Streamlit theme."""
+    """The shared chart layout. Fonts come from the Streamlit theme, and so do colours:
+    each series gets one of Streamlit's palette placeholders (see `_palette`)."""
     fig.update_layout(margin=MARGIN, hoverlabel={"namelength": -1},
                       legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0})
+    _colour_series(fig)
     if height is not None:
         fig.update_layout(height=height)
     return fig

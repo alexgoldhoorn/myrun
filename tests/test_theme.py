@@ -17,12 +17,15 @@ def test_css_has_a_class_per_tone_in_light_and_dark():
     assert "prefers-color-scheme: dark" in theme.CSS
 
 
+def _colours(trace) -> set:
+    data = trace.to_plotly_json()
+    return {c for c in ((data.get("marker") or {}).get("color"), (data.get("line") or {}).get("color"))
+            if c is not None}
+
+
 def _has_own_colour(fig) -> bool:
-    for trace in fig.data:
-        data = trace.to_plotly_json()
-        if (data.get("marker") or {}).get("color") or (data.get("line") or {}).get("color"):
-            return True
-    return False
+    """True when a trace has a colour that is not one of Streamlit's theme placeholders."""
+    return any(not c <= set(theme.PALETTE) for c in map(_colours, fig.data))
 
 
 def test_builders_use_the_theme_and_set_no_colours():
@@ -66,3 +69,26 @@ def test_phone_rules_and_calendar_styles_exist():
     from myrun.ui import theme
     assert "@media (max-width: 480px)" in theme.CSS and ".mr-day-today" in theme.CSS
     assert ".mr-cal-labels" in theme.CSS and "minmax(130px, 1fr)" in theme.CSS
+
+
+def test_style_gives_each_series_a_theme_colour_shared_by_its_legend_group():
+    # Streamlit's frontend swaps its placeholder colours (#000001, ...) for the theme's
+    # palette, in light and dark, but only when a trace carries one; a go.Figure trace
+    # without a colour fell back to Plotly's own blue and orange.
+    fig = go.Figure([go.Scatter(x=[1], y=[1], name="a", legendgroup="a"),
+                     go.Scatter(x=[1], y=[2], legendgroup="a", showlegend=False),
+                     go.Bar(x=[1], y=[3], name="b")])
+    theme.style(fig)
+    a, a_trend, b = (_colours(t) for t in fig.data)
+    assert a == a_trend == {theme.PALETTE[0]} and b == {theme.PALETTE[1]}
+
+
+def test_style_keeps_one_colour_for_a_series_split_over_subplots():
+    streams = pd.DataFrame({"time_s": [0, 60], "distance_m": [0.0, 200.0], "hr": [140, 150],
+                            "pace_min_km": [5.5, 5.4], "altitude_m": [50.0, 51.0],
+                            "cadence_spm": [170, 172]})
+    fig = charts.stream_figure(streams, overlay=streams)
+    by_name = {}
+    for trace in fig.data:
+        by_name.setdefault(trace.name, set()).update(_colours(trace))
+    assert by_name == {"this activity": {theme.PALETTE[0]}, "compared": {theme.PALETTE[1]}}
