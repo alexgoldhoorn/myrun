@@ -46,13 +46,13 @@ _RULES = """
 .mr-card { background: var(--mr-surface); border: 1px solid var(--mr-border);
            border-radius: 0.5rem; padding: 0.85rem 1rem 0.6rem 1rem; min-height: 8.2rem;
            display: flex; flex-direction: column; }
-.mr-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
+.mr-label { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em;
             text-transform: uppercase; color: var(--mr-muted); }
 .mr-value { font-size: 1.65rem; font-weight: 650; line-height: 1.25; color: var(--mr-text);
             font-variant-numeric: tabular-nums; }
 .mr-detail { font-size: 0.8rem; font-weight: 500; margin-left: 0.4rem; }
 .mr-change { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-.mr-note { font-size: 0.72rem; color: var(--mr-muted); }
+.mr-note { font-size: 0.75rem; color: var(--mr-muted); }
 .mr-spark { margin-top: auto; padding-top: 0.35rem; width: 100%; height: 28px; }
 .mr-spark polyline { fill: none; stroke: var(--mr-line); stroke-width: 1.5;
                      stroke-linejoin: round; stroke-linecap: round; }
@@ -110,7 +110,9 @@ _RULES = """
 .stApp [data-testid="stHeading"] h2 { font-size: 1.3rem; font-weight: 650; margin-top: 0.75rem;
                                       padding-bottom: 0.25rem; }
 .stApp [data-testid="stHeading"] h3 { font-size: 1.05rem; font-weight: 600; margin-top: 0.25rem; }
-.stApp [data-testid="stCaptionContainer"] { color: var(--mr-muted); }
+/* Streamlit fades captions with opacity 0.6 (4.1:1 on the page); a solid muted colour reads at AA */
+.stApp [data-testid="stCaptionContainer"],
+.stApp [data-testid="stCaptionContainer"] p { color: var(--mr-muted) !important; opacity: 1; }
 .stApp [data-testid="stCaptionContainer"] p { max-width: 75ch; }
 .stApp a:focus-visible { outline: 2px solid var(--mr-line); outline-offset: 2px; }
 .mr-card.mr-card-warn { border-color: var(--mr-warn); }

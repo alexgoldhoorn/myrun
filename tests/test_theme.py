@@ -92,3 +92,14 @@ def test_style_keeps_one_colour_for_a_series_split_over_subplots():
     for trace in fig.data:
         by_name.setdefault(trace.name, set()).update(_colours(trace))
     assert by_name == {"this activity": {theme.PALETTE[0]}, "compared": {theme.PALETTE[1]}}
+
+
+def test_card_colours_match_the_streamlit_theme_config():
+    """The cards repeat four of the theme's colours; keep them in step with config.toml."""
+    import tomllib
+    from pathlib import Path
+    config = tomllib.loads((Path(__file__).resolve().parents[1] / ".streamlit/config.toml").read_text())
+    for name, key in (("surface", "secondaryBackgroundColor"), ("border", "borderColor"),
+                      ("text", "textColor"), ("line", "primaryColor")):
+        light, dark = theme.COLOURS[name]
+        assert (light, dark) == (config["theme"]["light"][key], config["theme"]["dark"][key]), name
