@@ -21,6 +21,8 @@ def load_bars(weekly: pd.DataFrame) -> go.Figure:
 
 _STREAM_METRICS = [(c, fmt.label(c)) for c in ("hr", "pace_min_km", "altitude_m", "cadence_spm")]
 PACE_SMOOTHING_SAMPLES = 15
+PACE_AXIS_QUANTILES = (0.02, 0.98)   # chosen: stops and sprints beyond these do not set the pace axis
+PACE_AXIS_PAD = 0.1                  # chosen: share of the range added above and below
 
 
 def _x(streams_df: pd.DataFrame, x: str) -> pd.Series:
@@ -44,6 +46,8 @@ def stream_figure(streams_df: pd.DataFrame, x: str = "time",
         for row, (column, _) in enumerate(metrics, start=1):
             ys = pd.to_numeric(series[column], errors="coerce")
             extra = {}
+            if column == "cadence_spm":
+                ys = ys.where(ys > 0)                       # 0 is a stop: a gap, not a value
             if column == "pace_min_km":
                 ys = ys.rolling(PACE_SMOOTHING_SAMPLES, min_periods=1, center=True).median()
                 extra = dict(text=[fmt.pace(v) for v in ys],
@@ -57,6 +61,11 @@ def stream_figure(streams_df: pd.DataFrame, x: str = "time",
         if column == "pace_min_km":
             shown = pd.to_numeric(streams_df[column], errors="coerce").rolling(
                 PACE_SMOOTHING_SAMPLES, min_periods=1, center=True).median()
+            low, high = shown.quantile(list(PACE_AXIS_QUANTILES))
+            if pd.notna(low) and high > low:
+                pad = (high - low) * PACE_AXIS_PAD
+                fig.update_yaxes(range=[high + pad, low - pad], autorange=False, row=row, col=1)
+                shown = shown.clip(low - pad, high + pad)
             vals, text = fmt.pace_ticks(shown)
             if vals:
                 fig.update_yaxes(tickmode="array", tickvals=vals, ticktext=text, row=row, col=1)
@@ -171,9 +180,10 @@ def efficiency_year_bars(yearly: pd.DataFrame) -> go.Figure:
                            hovertemplate="%{x}<br>%{y:.3f} m/beat<br>%{customdata[0]} runs in "
                                          "%{customdata[1]} months<extra></extra>"))
     theme.style(fig, height=280)
-    low = float(yearly["efficiency"].min()) if len(yearly) else 0.0
     fig.update_layout(yaxis_title=fmt.label("m_per_beat"), xaxis_title=None)
-    fig.update_yaxes(range=[low * 0.9, None])
+    if len(yearly):                      # zoom in: from zero the year-to-year change is invisible
+        low, high = float(yearly["efficiency"].min()), float(yearly["efficiency"].max())
+        fig.update_yaxes(range=[low * 0.9, high * 1.03], autorange=False)
     return fig
 
 

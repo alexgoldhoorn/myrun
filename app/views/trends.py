@@ -34,7 +34,7 @@ tabs = st.tabs(["Fitness", "Volume", "Efforts", "Dynamics", "Gear", "Races", "We
 
 with tabs[0]:
     # ---- aerobic efficiency ---------------------------------------------------
-    st.subheader("Aerobic efficiency")
+    st.header("Aerobic efficiency")
     heart = common.cached("hr_settings", cfg)
     efficiency = common.cached("efficiency", cfg)
     if heart.easy_band is None:
@@ -52,13 +52,14 @@ with tabs[0]:
     else:
         def _efficiency_figure():
             shown = efficiency.assign(median_pace=efficiency["median_pace_min_km"].map(fmt.pace))
-            return theme.style(px.line(shown, x="month", y="efficiency", markers=True,
-                                       hover_data={"n_runs": True, "median_pace": True}), height=320)
+            return _titled(theme.style(px.line(shown, x="month", y="efficiency", markers=True,
+                                               hover_data={"n_runs": True, "median_pace": True}),
+                                       height=320), "month", "efficiency")
 
         st.plotly_chart(common.figure("efficiency", cfg, _efficiency_figure))
 
     # ---- like for like: HR by pace band, per year ------------------------------
-    st.subheader("Like for like, year on year")
+    st.header("Like for like, year on year")
     st.caption("Is a lower heart rate fitness, or an easier mix and more trail? Runs are compared "
                "only with runs of the same surface and grade-adjusted pace band. Each run counts "
                "by its core (first and last km and lap dropped); races, intervals and unsteady "
@@ -99,13 +100,13 @@ with tabs[0]:
     # ---- VO2max and intensity (Garmin) -----------------------------------------
     vo2max = common.cached("vo2max_trend", cfg)
     if len(vo2max):
-        st.subheader("VO2max")
+        st.header("VO2max")
         st.plotly_chart(common.figure(
             "vo2max", cfg, lambda: charts.trend_line(vo2max, "month", "value", "VO2max")))
         st.caption("Garmin's estimate, monthly median over runs.")
 
     if "aerobic_te" in runs and runs["aerobic_te"].notna().any():
-        st.subheader("Intensity")
+        st.header("Intensity")
         span = st.radio("Weeks", [12, 26, 52], horizontal=True)
         st.plotly_chart(common.figure(
             "intensity", cfg,
@@ -120,7 +121,7 @@ with tabs[0]:
 
 with tabs[1]:
     # ---- volume ---------------------------------------------------------------
-    st.subheader("Volume")
+    st.header("Volume")
     left, right = st.columns(2)
     by = left.radio("Per", ["week", "month", "year"], index=1, horizontal=True)
     measure = right.radio("Measure", ["distance_km", "duration_h", "elevation_m"],
@@ -141,12 +142,13 @@ with tabs[1]:
 
 with tabs[2]:
     # ---- best efforts ---------------------------------------------------------
-    st.subheader("Best efforts")
+    st.header("Best efforts")
     efforts = common.cached("best_efforts", cfg)
     if efforts.empty:
         st.caption("No best efforts recorded.")
     else:
-        distance = st.selectbox("Distance (m)", sorted(efforts["distance_m"].unique()))
+        distance = st.selectbox("Distance", sorted(efforts["distance_m"].unique()),
+                                format_func=lambda m: f"{m / 1000:g} km" if m >= 1000 else f"{m:g} m")
         def _efforts_figure():
             chosen = efforts[efforts["distance_m"] == distance].copy()
             chosen["time"] = chosen["time_s"].map(fmt.duration)
@@ -166,7 +168,7 @@ with tabs[3]:
     # ---- running dynamics -----------------------------------------------------
     dynamic_columns = dynamics.available(runs)
     if dynamic_columns:
-        st.subheader("Running dynamics")
+        st.header("Running dynamics")
         column = st.selectbox("Metric", dynamic_columns,
                               format_func=lambda c: dynamics.DYNAMICS[c][0])
         trend = common.cached("dynamics_trend", cfg, column)
@@ -186,7 +188,7 @@ with tabs[4]:
     # ---- shoes -----------------------------------------------------------------
     shoes = common.cached("shoes", cfg)
     if len(shoes):
-        st.subheader("Shoes")
+        st.header("Shoes")
         table = pd.DataFrame({
             "Shoe": shoes["name"], "km": shoes["km"].round(0), "Runs": shoes["runs"],
             "Last used": shoes["last_used"],
@@ -209,7 +211,7 @@ with tabs[5]:
     # ---- races ----------------------------------------------------------------
     races, race_state = common.cached("races", cfg)
     if race_state.status != "off":
-        st.subheader("Races")
+        st.header("Races")
         if races is not None:
             races = common.cached("races_linked", cfg)
             kinds = []
@@ -226,7 +228,16 @@ with tabs[5]:
 
                 st.plotly_chart(common.figure("race_rank", cfg, _rank_figure, tuple(kinds)))
             shown = races.sort_values("date", ascending=False)
+            for column in ("garmin_url", "strava_url", "diploma_url"):     # display only
+                if column in shown:
+                    shown[column] = shown[column].where(~shown[column].astype(str).isin(["None", "nan", ""]))
+            shown = shown.drop(columns=[c for c in shown.columns if shown[c].isna().all()])
+            if "official_time_s" in shown:
+                shown.insert(shown.columns.get_loc("official_time_s"), "official_time",
+                             shown.pop("official_time_s").map(fmt.duration))
             config = {c: st.column_config.Column(fmt.label(c)) for c in shown.columns}
+            if "rank_pct" in shown:
+                config["rank_pct"] = st.column_config.NumberColumn(fmt.label("rank_pct"), format="%.1f")
             config.update({c: st.column_config.LinkColumn(fmt.label(c), display_text="open")
                            for c in ("garmin_url", "strava_url", "diploma_url") if c in shown})
             config["date"] = st.column_config.DateColumn(fmt.label("date"), format="DD MMM YYYY")
@@ -239,7 +250,7 @@ with tabs[6]:
     # ---- wellness -------------------------------------------------------------
     wellness, wellness_state = common.cached("wellness", cfg)
     if wellness_state.status != "off":
-        st.subheader("Wellness")
+        st.header("Wellness")
         common.notice(wellness_state)
         if wellness is not None:
             present = [c for c in optional.WELLNESS_COLUMNS if c in wellness.columns]

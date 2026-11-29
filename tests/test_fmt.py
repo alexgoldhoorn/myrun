@@ -97,3 +97,12 @@ def test_sport_group_collapses_sports_for_the_volume_chart():
                                          "GravelRide", "WeightTraining", None)] == [
         "Run", "Trail run", "Walk", "Walk", "Ride", "Ride", "Other", "Other"]
     assert fmt.SPORT_GROUPS == ("Run", "Trail run", "Walk", "Ride", "Other")
+
+
+@pytest.mark.parametrize("raw, clean", [
+    ("RACE — 47a San Silvestre del Masnou (5 km)", "47a San Silvestre del Masnou (5 km)"),
+    ("Race - Cursa dels Nassos", "Cursa dels Nassos"),
+    ("Racecourse loop", "Racecourse loop"),
+    ("Half marathon", "Half marathon")])
+def test_race_name_drops_the_plan_prefix(raw, clean):
+    assert fmt.race_name(raw) == clean

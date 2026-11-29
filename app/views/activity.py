@@ -33,12 +33,15 @@ def _option(r) -> str:
 labels = {r.activity_id: _option(r) for r in candidates.itertuples()}
 by_label = {label: activity_id for activity_id, label in labels.items()}
 options = list(by_label)
-wanted = labels.get(st.session_state.get("activity_id"))
+# ?id= in the URL (a link, a reload) wins over a row picked on the Dashboard
+wanted = labels.get(st.query_params.get("id") or st.session_state.get("activity_id"))
 newest_run = candidates[candidates["sport"].isin(RUN_SPORTS)]
 default = labels[(newest_run if len(newest_run) else candidates).iloc[0]["activity_id"]]
 choice = st.selectbox("Activity", options,
                       index=options.index(wanted if wanted in options else default))
 activity_id = by_label[choice]
+st.query_params["id"] = str(activity_id)
+st.session_state["activity_id"] = activity_id
 row = candidates.set_index("activity_id").loc[activity_id]
 
 
@@ -66,7 +69,7 @@ if isinstance(session, str) and session:
 
 dynamic_cards = common.cached("activity_dynamics", cfg, activity_id)
 if dynamic_cards:
-    st.subheader("Running dynamics")
+    st.header("Running dynamics")
     cards.card_row(dynamic_cards)
 
 data = common.cached("streams", cfg, activity_id)
@@ -86,7 +89,7 @@ st.plotly_chart(common.figure("streams", cfg,
 
 left, right = st.columns([3, 2])
 with left:
-    st.subheader("Time in HR zones")
+    st.header("Time in HR zones")
     heart = common.cached("hr_settings", cfg)
     if heart.zone_upper_bounds is None:
         st.caption(f"Zones {heart.source}.")
@@ -98,16 +101,23 @@ with left:
         edges = ", ".join(str(b) for b in heart.zone_upper_bounds)
         st.caption(f"Zones end at {edges} bpm; {heart.source}.")
 with right:
-    st.subheader("HR drift")
+    st.header("HR drift")
     drift = common.cached("drift", cfg, activity_id)
     if drift is None:
         st.caption("Needs at least 30 minutes with heart rate and speed.")
     else:
-        st.metric("First half vs. second half", f"{drift:+.1f} %")
-        st.caption("How much more heart rate the same speed cost in the second half. "
-                   "A few percent is normal; much more points to heat, fatigue or pacing.")
+        st.markdown(cards.summary_html([("First half vs second half", f"{drift:+.1f} %")]),
+                    unsafe_allow_html=True)
+        climb_per_km = (row["elevation_m"] / row["distance_km"]
+                        if pd.notna(row["elevation_m"]) and row["distance_km"] else None)
+        if climb_per_km is not None and climb_per_km > cfg.efficiency_max_hilliness_m_per_km:
+            st.caption(f"Not meaningful here: {climb_per_km:.0f} m of climb per km, so speed "
+                       "says little about effort. Drift is for flat, steady runs.")
+        else:
+            st.caption("How much more heart rate the same speed cost in the second half. "
+                       "A few percent is normal; much more points to heat, fatigue or pacing.")
 
-st.subheader("Laps")
+st.header("Laps")
 laps = common.cached("laps", cfg, activity_id)
 if laps.empty:
     st.caption("No laps recorded.")

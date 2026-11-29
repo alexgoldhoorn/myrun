@@ -1,3 +1,4 @@
+import pytest
 import pandas as pd
 
 from myrun.ui import charts, theme
@@ -118,3 +119,26 @@ def test_easy_pace_line_reads_as_pace_with_faster_at_the_top():
     assert fig.layout.yaxis.autorange == "reversed"
     assert "5:30" in list(fig.layout.yaxis.ticktext)
     assert fig.data[0].line.color == theme.PALETTE[0]
+
+
+def test_stream_figure_keeps_stops_from_squashing_pace_and_cadence():
+    n = 1000
+    pace = [5.0 + (i % 10) / 10 for i in range(n)]    # 5:00 to 5:54
+    pace[500:515] = [40.0] * 15                        # a stop: pace runs off to 40 min/km
+    cadence = [170] * n
+    cadence[500:515] = [0] * 15
+    streams = pd.DataFrame({"time_s": range(n), "distance_m": [i * 3.0 for i in range(n)],
+                            "hr": [140] * n, "pace_min_km": pace, "altitude_m": [50.0] * n,
+                            "cadence_spm": cadence})
+    fig = charts.stream_figure(streams)
+    pace_axis = fig.layout.yaxis2
+    assert pace_axis.range is not None and max(pace_axis.range) < 10       # not out to 40:00
+    cadence_trace = fig.data[3]
+    assert 0 not in [v for v in cadence_trace.y if v == v]                 # zero is a gap, not a value
+
+
+def test_efficiency_year_bars_zoom_in_on_the_values():
+    yearly = pd.DataFrame({"year": [2024, 2025], "efficiency": [1.0, 1.1], "n_runs": [40, 50],
+                           "n_months": [12, 12]})
+    fig = charts.efficiency_year_bars(yearly)
+    assert fig.layout.yaxis.range[0] == pytest.approx(0.9) and fig.layout.yaxis.range[1] > 1.1

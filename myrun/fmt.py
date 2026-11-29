@@ -39,7 +39,8 @@ LABELS = {
     "stride_length_m": "Stride length (m)", "power_w": "Power (W)",
     "aerobic_te": "Aerobic training effect", "anaerobic_te": "Anaerobic training effect",
     "garmin_load": "Garmin load", "vo2max": "VO2max", "rank_pct": "Rank percentile (%)",
-    "official_time_s": "Official time (s)", "duration_s": "Duration (s)", "split": "Split (km)",
+    "official_time_s": "Official time (s)", "official_time": "Official time",
+    "duration_s": "Duration (s)", "split": "Split (km)",
     "altitude_m": "Elevation (m)", "hr": "Heart rate (bpm)", "session_type": "Session type",
     "garmin_url": "Garmin", "strava_url": "Strava", "diploma_url": "Diploma",
     "easy_pace": "Easy pace (min/km)", "minutes": "Minutes", "run_km": "Running km",
@@ -82,6 +83,15 @@ def shoe_name(name: str) -> str:
         if tail == head[-k:] or _in_order(tail, head):
             return " ".join(head) + tag
     return name + tag
+
+
+_RACE_PREFIX = re.compile(r"^\s*race\s*[—–:-]\s*", re.IGNORECASE)
+
+
+def race_name(session: str) -> str:
+    """A plan session name without the "RACE — " the plan puts in front of every race;
+    the place it is shown already says it is a race."""
+    return _RACE_PREFIX.sub("", session, count=1) if isinstance(session, str) else session
 
 
 def _in_order(tail: list[str], head: list[str]) -> bool:

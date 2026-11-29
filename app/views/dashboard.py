@@ -28,37 +28,34 @@ if plan is not None:
         race = upcoming.iloc[0]
         days = (race["date"] - today).days
         when = "today" if days == 0 else f"in {days} day" + ("" if days == 1 else "s")
-        strip.append(("Next race", f"{race['session']}, {race['date']:%a %d %b}, {when}"))
+        strip.append(("Next race", f"{fmt.race_name(race['session'])}, {race['date']:%a %d %b}, {when}"))
     else:
         strip.append(("Next race", "none in the plan"))
+strip += cards.build_up_items(common.cached("race_readiness", cfg))
 strip.append(("Newest activity", f"{acts['start'].max():%a %d %b %H:%M}"))
 st.markdown(cards.strip_html(strip), unsafe_allow_html=True)
-build_up = cards.readiness_html(common.cached("race_readiness", cfg))
-if build_up:
-    st.markdown(build_up, unsafe_allow_html=True)
 
-# ---- cards ----------------------------------------------------------------
+# ---- cards: how the body is doing first, then the training that led there ----
 numbers = common.cached("headline", cfg)
-st.subheader("Volume")
-cards.card_row(numbers["volume"])
-st.subheader("Consistency")
-cards.card_row(numbers["consistency"])
-st.caption(f"Training days, last {TREND_WEEKS} weeks: one column per week, Monday on top; "
-           "darker is longer.")
-st.markdown(cards.calendar_html(common.cached("training_days", cfg, TREND_WEEKS)), unsafe_allow_html=True)
-st.subheader("Load and fitness")
-cards.card_row(numbers["fitness"])
-
 wellness, wellness_state = common.cached("wellness", cfg)
 if wellness_state.status != "off":
-    st.subheader("Recovery")
+    st.header("Recovery")
     usable = common.notice(wellness_state)
     cards.card_row(numbers["recovery"])
     if usable and any(card.value is not None for card in numbers["recovery"]):
         st.caption(f"Values for {wellness['date'].iloc[-1]:%a %d %b}.")
+st.header("Load and fitness")
+cards.card_row(numbers["fitness"])
+st.header("Volume")
+cards.card_row(numbers["volume"])
+st.header("Consistency")
+cards.card_row(numbers["consistency"])
+st.caption(f"Training days, last {TREND_WEEKS} weeks: one column per week, Monday on top; "
+           "darker is longer.")
+st.markdown(cards.calendar_html(common.cached("training_days", cfg, TREND_WEEKS)), unsafe_allow_html=True)
 
 # ---- charts ---------------------------------------------------------------
-st.caption(f"Last {TREND_WEEKS} weeks, by week.")
+st.header(f"Last {TREND_WEEKS} weeks")
 left, middle, right = st.columns(3)
 with left:
     st.subheader("Load")
@@ -74,7 +71,7 @@ with right:
         "easy_pace", cfg, lambda: charts.easy_pace_line(common.cached("weekly_runs", cfg, TREND_WEEKS))))
 
 # ---- this week ------------------------------------------------------------
-st.subheader("This week")
+st.header("This week")
 week = common.cached("plan_vs_actual", cfg)
 
 
@@ -87,7 +84,7 @@ def _done_text(day, text):
 
 done = [_done_text(day, text) for day, text in zip(week["date"], week["actual"])]
 table = pd.DataFrame({"Day": week["date"].dt.strftime("%a %d %b"), "Done": done})
-if plan is not None:
+if plan is not None and week["planned"].notna().any():          # no column of dashes only
     table.insert(1, "Planned", [
         "rest" if str(kind).split("; ")[0] == "rest" else (text if isinstance(text, str) else "—")
         for text, kind in zip(week["planned"], week["planned_type"])])
@@ -100,7 +97,7 @@ else:
     st.caption(f"Running: {run_km:.1f} km so far this week.")
 
 # ---- recent runs ----------------------------------------------------------
-st.subheader("Recent runs")
+st.header("Recent activities")
 recent = acts[acts["date"] > today - pd.Timedelta(days=7)].sort_values("start", ascending=False)
 if recent.empty:
     st.caption("No activities in the last 7 days.")

@@ -13,7 +13,7 @@ Strava or Garmin, so it needs no API keys and runs entirely on your own machine.
   each against the period before; a consistency row with the run streak and a 12-week
   calendar of training days; the build-up to the next race against the same point
   before the last similar one; weekly load and weekly kilometres against the plan; this week's
-  sessions; recent runs.
+  sessions; recent activities.
 - **Trends**: aerobic efficiency, volume, best efforts, shoe mileage, races, and running dynamics
   over time when the Garmin input is set.
 - **Activity**: heart rate, pace, elevation and cadence over one run, time in zones,

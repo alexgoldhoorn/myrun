@@ -101,6 +101,7 @@ _RULES = """
   /* Streamlit's header covers the first ~60px: start the page below it, or the
      phone nav row sits under the header and cannot be tapped */
   .block-container { padding-top: 4.25rem; }
+  .stApp [data-testid="stHeading"] h1 { font-size: 1.9rem; }
   .st-key-mr-phone-nav { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .5rem; }
   .st-key-mr-phone-nav a { min-height: 44px; display: flex; align-items: center; }
 }

@@ -54,14 +54,17 @@ def test_calendar_is_one_square_per_day_with_escaped_tooltips_and_blank_future_d
     assert cards.calendar_html(days.iloc[0:0]) == ""
 
 
-def test_readiness_strip_escapes_names():
-    html = cards.readiness_html({"race": "Autumn <Half>", "days_to_go": 20, "weeks": 8, "km": 104.0,
-                                 "longest_km": 24.0,
-                                 "previous": {"name": "Spring & Half", "date": __import__("pandas").Timestamp("2026-06-27"),
-                                              "km": 24.0, "longest_km": 8.0}})
-    assert "Autumn &lt;Half&gt;" in html and "Spring &amp; Half" in html
-    assert "104 km" in html and "longest 24 km" in html and "<Half>" not in html
-    assert cards.readiness_html(None) == ""
+def test_build_up_items_leave_the_race_to_the_next_race_item_and_are_escaped():
+    items = cards.build_up_items({"race": "Autumn <Half>", "days_to_go": 20, "weeks": 8, "km": 104.0,
+                                  "longest_km": 24.0,
+                                  "previous": {"name": "RACE — Spring & Half",
+                                               "date": __import__("pandas").Timestamp("2026-06-27"),
+                                               "km": 24.0, "longest_km": 8.0}})
+    assert items == [("Last 8 weeks", "104 km, longest 24 km"),
+                     ("Same point before Spring & Half (Jun 2026)", "24 km, longest 8 km")]
+    html = cards.strip_html(items)
+    assert "Spring &amp; Half" in html and "Spring & Half" not in html
+    assert cards.build_up_items(None) == []
 
 
 def test_links_are_one_escaped_row_of_buttons():

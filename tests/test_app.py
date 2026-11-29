@@ -150,7 +150,7 @@ def test_missing_database_is_one_clear_error(tmp_path, monkeypatch):
 def test_dashboard_content_baseline(baseline):
     text = _text(run_page("views/dashboard.py"))
     for label in ("This week", "Last 4 weeks", "Year to date", "Load, 7 days vs 4 weeks",
-                  "Easy pace", "Longest run, 4 weeks", "Runs per week", "Recent runs"):
+                  "Easy pace", "Longest run, 4 weeks", "Runs per week", "Recent activities"):
         assert label in text
     assert "Next race" not in text and "Recovery" not in text       # hidden, not configured
 
@@ -283,17 +283,23 @@ def test_trends_page_hides_vo2max_and_intensity_without_the_feed(baseline):
     assert "VO2max" not in text and "Intensity" not in text
 
 
+def _strip(text: str) -> str:
+    start = text.find('class="mr-strip"')
+    return "" if start < 0 else text[start:text.find("</div>", start)]
+
+
 def test_dashboard_third_round_sections(everything):
     text = _text(run_page("views/dashboard.py"))
-    for label in ("Weeks in a row", "Garmin load", "Easy pace", "Last 12 weeks, by week.", "Training days",
-                  "Race build-up"):
+    for label in ("Weeks in a row", "Garmin load", "Easy pace", "Last 12 weeks", "Training days"):
         assert label in text
+    assert text.count('class="mr-strip"') == 1                 # the race is named once, in one strip
+    assert "Next race" in _strip(text) and "weeks</span>" in _strip(text)    # with its build-up
 
 
 def test_dashboard_third_round_without_optional_inputs(baseline):
     text = _text(run_page("views/dashboard.py"))
     assert "Weeks in a row" in text and "Training days" in text
-    assert "Garmin load" not in text and "Race build-up" not in text
+    assert "Garmin load" not in text and "weeks</span>" not in _strip(text)
 
 
 def test_explore_builds_its_chart_once_per_choice(baseline, monkeypatch):
@@ -354,3 +360,15 @@ def test_activity_laps_numbered_from_zero_display_from_one(baseline, monkeypatch
     at = run_page("views/activity.py")
     laps = next(d.value for d in at.dataframe if "lap" in d.value.columns)
     assert laps["lap"].tolist() == [1, 2]
+
+
+def test_activity_page_opens_the_activity_named_in_the_url_and_keeps_it_there(baseline):
+    at = AppTest.from_file(str(ROOT / "app" / "views/activity.py"), default_timeout=60)
+    at.query_params["id"] = "1"
+    at.run()
+    assert not at.exception
+    picked = at.selectbox[0].value
+    target = next(o for o in at.selectbox[0].options if "5.0 km" in o)
+    assert picked != target
+    at.selectbox[0].select(target).run()
+    assert at.query_params["id"] != ["1"] and at.query_params["id"] != "1"

@@ -140,16 +140,16 @@ def calendar_html(days) -> str:
             f'{labels}</div><div class="mr-cal" aria-hidden="true">{"".join(squares)}</div></div>')
 
 
-def readiness_html(ready: dict | None) -> str:
-    """The race build-up strip; '' when there is no race ahead."""
+def build_up_items(ready: dict | None) -> list[tuple[str, str]]:
+    """The race build-up as header-strip items: the last weeks, and the same point before
+    the last similar race when there is one. The race itself is named by the strip's
+    "Next race" item, so it is not repeated here. [] when there is no race ahead."""
     if not ready:
-        return ""
-    weeks, when = ready["weeks"], ready["days_to_go"]
-    to_go = "today" if when == 0 else f"in {when} day" + ("" if when == 1 else "s")
-    items = [("Race build-up", f"{ready['race']}, {to_go}"),
-             (f"Last {weeks} weeks", f"{ready['km']:.0f} km, longest {ready['longest_km']:.0f} km")]
+        return []
+    weeks = ready["weeks"]
+    items = [(f"Last {weeks} weeks", f"{ready['km']:.0f} km, longest {ready['longest_km']:.0f} km")]
     previous = ready.get("previous")
     if previous:
-        items.append((f"Same point before {previous['name']} ({previous['date']:%b %Y})",
+        items.append((f"Same point before {fmt.race_name(previous['name'])} ({previous['date']:%b %Y})",
                       f"{previous['km']:.0f} km, longest {previous['longest_km']:.0f} km"))
-    return strip_html(items)
+    return items
