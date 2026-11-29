@@ -515,3 +515,20 @@ def test_the_card_builders_are_still_reachable_from_metrics():
         assert getattr(metrics, name) is getattr(headline_cards, name)
     with pytest.raises(AttributeError):
         metrics.no_such_name
+
+
+def test_plan_done_ignores_a_plan_that_only_lists_a_race_far_ahead():
+    # Plan rows end 27 days ago and resume with a race in four weeks: the gap is not
+    # "covered", so the 28 km run since then must not be compared with nothing planned.
+    runs = _runs([(d, 5, 30, None, None, None) for d in range(1, 29)])
+    plan = _plan([(d, "easy", 5) for d in range(27, 50)] + [(-28, "race", 5)])
+    card = metrics.adherence_card(runs, plan, NOW)
+    assert card.value is None and card.note == "the plan covers under a week of the last 4"
+
+
+def test_plan_done_counts_from_where_the_plan_restarts_after_a_gap():
+    runs = _runs([(d, 5, 30, None, None, None) for d in range(1, 29)])
+    plan = _plan([(d, "easy", 5) for d in range(1, 11)] + [(d, "easy", 5) for d in range(25, 29)])
+    card = metrics.adherence_card(runs, plan, NOW)
+    assert card.value == pytest.approx(100.0) and card.detail == "50.0 of 50.0 km"
+    assert card.note == "the 10 days the plan covers, to yesterday"

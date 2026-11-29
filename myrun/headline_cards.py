@@ -21,6 +21,7 @@ from myrun.trends import easy_runs
 # value comes from: "confirmed" by the owner, "Garmin" for Garmin's own scale, or "chosen".
 RECOVERY_DAYS = 14             # chosen: days in a recovery card's trend line
 MIN_PLAN_DAYS = 7              # chosen: Plan done needs this many days covered by the plan
+MAX_PLAN_GAP_DAYS = 14         # chosen: two weeks without a plan row is a break, not a sparse plan
 FEED_LAG_DAYS = 1              # chosen: days of activities without a Garmin load before the card says so
 TONE_TOLERANCE = 0.05          # chosen: a change under 5 % is not coloured
 _LOAD_TONES = {"low": "warn", "steady": "good", "high": "warn", "very high": "bad",
@@ -97,12 +98,33 @@ def intensity_card(runs: pd.DataFrame, now: pd.Timestamp) -> Metric | None:
                   detail=f"{recent['steady']:.0f} % steady, {recent['hard']:.0f} % hard")
 
 
+def _covered_span(plan_dates: pd.Series, end: pd.Timestamp):
+    """(first, last) day of the stretch of plan rows that ends at or before `end`; None
+    without one.
+
+    A plan file can hold a race weeks ahead with nothing in between, so its last date is no
+    proof that the days before it were planned. The span ends at `end` when the plan goes on
+    past it without a gap, else at its last row before `end`; it starts after the last gap of
+    more than MAX_PLAN_GAP_DAYS between rows."""
+    dates = pd.Series(sorted(plan_dates[plan_dates <= end].unique()))
+    if dates.empty:
+        return None
+    gaps = dates.diff().dt.days > MAX_PLAN_GAP_DAYS
+    start = dates[gaps].iloc[-1] if gaps.any() else dates.iloc[0]
+    later = plan_dates[plan_dates > end]
+    goes_on = not later.empty and (later.min() - dates.iloc[-1]).days <= MAX_PLAN_GAP_DAYS
+    return start, end if goes_on else dates.iloc[-1]
+
+
 def _plan_window(runs: pd.DataFrame, plan: pd.DataFrame, end: pd.Timestamp):
     """(km done, km planned, days) over the part of the 28 days to `end` that the plan covers.
 
     Runs count only where the plan can be compared with them: from its first to its last
     day, and not on days whose running session has no distance (planned by time)."""
-    first, last = max(end - pd.Timedelta(days=27), plan["date"].min()), min(end, plan["date"].max())
+    covered = _covered_span(plan["date"], end)
+    if covered is None:
+        return 0.0, 0.0, 0
+    first, last = max(end - pd.Timedelta(days=27), covered[0]), covered[1]
     days = int((last - first).days) + 1
     if days <= 0:
         return 0.0, 0.0, 0
