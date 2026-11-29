@@ -21,7 +21,7 @@ from myrun.trends import easy_runs
 # value comes from: "confirmed" by the owner, "Garmin" for Garmin's own scale, or "chosen".
 RECOVERY_DAYS = 14             # chosen: days in a recovery card's trend line
 MIN_PLAN_DAYS = 7              # chosen: Plan done needs this many days covered by the plan
-MAX_PLAN_GAP_DAYS = 14         # chosen: two weeks without a plan row is a break, not a sparse plan
+MAX_PLAN_GAP_DAYS = 3          # fitted: plan.csv has a row every day, rest days too (167 of 169 gaps are 1 day)
 FEED_LAG_DAYS = 1              # chosen: days of activities without a Garmin load before the card says so
 TONE_TOLERANCE = 0.05          # chosen: a change under 5 % is not coloured
 _LOAD_TONES = {"low": "warn", "steady": "good", "high": "warn", "very high": "bad",

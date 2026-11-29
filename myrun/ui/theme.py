@@ -131,6 +131,9 @@ def apply() -> None:
     st.markdown(f"<style>{CSS}</style>", unsafe_allow_html=True)
 
 
+FALLBACK_PALETTE = tuple(f"#{i:06d}" for i in range(1, 11))   # #000001 ... #000010
+
+
 def _palette() -> tuple[str, ...]:
     """Streamlit's placeholder colours for the theme palette.
 
@@ -141,8 +144,8 @@ def _palette() -> tuple[str, ...]:
         from streamlit.elements.lib.streamlit_plotly_theme import configure_streamlit_plotly_theme
         configure_streamlit_plotly_theme()
         return tuple(pio.templates["streamlit"].layout.colorway)
-    except (ImportError, KeyError):            # a Streamlit that moved it: the known values
-        return tuple(f"#{i:06x}" for i in range(1, 11))
+    except Exception:                          # a Streamlit that moved it: the known values
+        return FALLBACK_PALETTE
 
 
 PALETTE = _palette()
@@ -154,15 +157,15 @@ def _colour_series(fig: go.Figure) -> None:
     already has a colour is left alone."""
     colours: dict[str, str] = {}
     for i, trace in enumerate(fig.data):
-        marker, line = getattr(trace, "marker", None), getattr(trace, "line", None)
-        if (marker is not None and marker.color is not None) or (line is not None and line.color is not None):
+        # a part takes a colour only where it has a `color` (a pie's marker has `colors`)
+        parts = [part for part in (getattr(trace, "marker", None), getattr(trace, "line", None))
+                 if part is not None and "color" in part]
+        if not parts or any(part.color is not None for part in parts):
             continue
         key = trace.legendgroup or trace.name or f"#{i}"
         colour = colours.setdefault(key, PALETTE[len(colours) % len(PALETTE)])
-        if marker is not None:
-            trace.marker.color = colour
-        if line is not None:
-            trace.line.color = colour
+        for part in parts:
+            part.color = colour
 
 
 def style(fig: go.Figure, height: int | None = None) -> go.Figure:

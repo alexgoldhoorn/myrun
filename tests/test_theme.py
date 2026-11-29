@@ -103,3 +103,12 @@ def test_card_colours_match_the_streamlit_theme_config():
                       ("text", "textColor"), ("line", "primaryColor")):
         light, dark = theme.COLOURS[name]
         assert (light, dark) == (config["theme"]["light"][key], config["theme"]["dark"][key]), name
+
+
+def test_the_fallback_palette_is_streamlits():
+    assert theme.FALLBACK_PALETTE == theme.PALETTE
+
+
+def test_style_leaves_traces_without_a_single_colour_alone():
+    fig = theme.style(go.Figure([go.Pie(values=[1, 2]), go.Bar(x=[1], y=[1])]))
+    assert fig.data[1].marker.color == theme.PALETTE[0]          # the pie takes no slot

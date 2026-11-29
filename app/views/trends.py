@@ -231,7 +231,8 @@ with tabs[5]:
             for column in ("garmin_url", "strava_url", "diploma_url"):     # display only
                 if column in shown:
                     shown[column] = shown[column].where(~shown[column].astype(str).isin(["None", "nan", ""]))
-            shown = shown.drop(columns=[c for c in shown.columns if shown[c].isna().all()])
+            if not shown.empty:
+                shown = shown.drop(columns=[c for c in shown.columns if shown[c].isna().all()])
             if "official_time_s" in shown:
                 shown.insert(shown.columns.get_loc("official_time_s"), "official_time",
                              shown.pop("official_time_s").map(fmt.duration))

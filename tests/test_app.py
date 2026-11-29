@@ -364,11 +364,19 @@ def test_activity_laps_numbered_from_zero_display_from_one(baseline, monkeypatch
 
 def test_activity_page_opens_the_activity_named_in_the_url_and_keeps_it_there(baseline):
     at = AppTest.from_file(str(ROOT / "app" / "views/activity.py"), default_timeout=60)
-    at.query_params["id"] = "1"
+    default = AppTest.from_file(str(ROOT / "app" / "views/activity.py"), default_timeout=60)
+    default.run()
+    at.query_params["id"] = "activity-4"
     at.run()
     assert not at.exception
-    picked = at.selectbox[0].value
-    target = next(o for o in at.selectbox[0].options if "5.0 km" in o)
-    assert picked != target
-    at.selectbox[0].select(target).run()
-    assert at.query_params["id"] != ["1"] and at.query_params["id"] != "1"
+    assert "10.0 km" in at.selectbox[0].value and at.selectbox[0].value != default.selectbox[0].value
+    other = next(o for o in at.selectbox[0].options if "5.0 km" in o)
+    at.selectbox[0].select(other).run()
+    assert at.query_params["id"] not in ("activity-4", ["activity-4"])
+
+
+def test_activity_page_ignores_an_unknown_id_in_the_url(baseline):
+    at = AppTest.from_file(str(ROOT / "app" / "views/activity.py"), default_timeout=60)
+    at.query_params["id"] = "no-such-activity"
+    at.run()
+    assert not at.exception and at.selectbox[0].value

@@ -208,9 +208,10 @@ def _plan(rows):
 
 
 def test_plan_adherence_is_done_over_planned_through_yesterday():
-    plan = _plan([(0, "easy", 99.0),                  # today: not due yet
-                  (2, "easy", 10.0), (5, "long", 20.0), (9, "rest", None), (20, "tempo", 10.0),
-                  (30, "easy", 10.0), (33, "strength", None), (40, "rest", None)])
+    sessions = {0: ("easy", 99.0),                     # today: not due yet
+                2: ("easy", 10.0), 5: ("long", 20.0), 20: ("tempo", 10.0), 30: ("easy", 10.0),
+                33: ("strength", None)}
+    plan = _plan([(d, *sessions.get(d, ("rest", None))) for d in range(0, 41)])   # a row a day
     runs = _runs([(0, 5, 30, None, None, None), (2, 10, 60, None, None, None),
                   (5, 15, 90, None, None, None), (21, 5, 30, None, None, None),
                   (30, 12, 70, None, None, None)])
@@ -532,3 +533,11 @@ def test_plan_done_counts_from_where_the_plan_restarts_after_a_gap():
     card = metrics.adherence_card(runs, plan, NOW)
     assert card.value == pytest.approx(100.0) and card.detail == "50.0 of 50.0 km"
     assert card.note == "the 10 days the plan covers, to yesterday"
+
+
+def test_plan_done_is_not_given_for_race_rows_alone():
+    # Two races ten days apart with nothing planned between them are not ten planned days.
+    runs = _runs([(d, 5, 30, None, None, None) for d in range(1, 29)])
+    plan = _plan([(3, "race", 5.0), (13, "race", 10.0)])
+    card = metrics.adherence_card(runs, plan, NOW)
+    assert card.value is None and card.note == "the plan covers under a week of the last 4"
