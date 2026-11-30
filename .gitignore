@@ -7,3 +7,6 @@ __pycache__/
 config.yaml
 .superpowers/
 demo/
+
+# Impeccable: per-developer hook settings
+.impeccable/config.local.json
