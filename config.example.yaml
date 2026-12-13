@@ -46,6 +46,7 @@ wellness_columns:                     # only if your file uses other names. fiel
 
 links:
   statistics_for_strava_url: http://localhost:8080
+  dashboard_url: https://myrun.example.org    # this dashboard, for links in chat answers (route tools)
 
 routes:                               # route analyzer (python -m myrun.routes), all optional
   valhalla_url: http://127.0.0.1:8002 # OSM map matching for surface and trail type

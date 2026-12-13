@@ -6,6 +6,12 @@ osm-tags  --pbf FILE   OSM way tags for trail type and surface (once per OSM ref
 inbox     [--dir DIR] [--json] [--no-surface] [--settle SECONDS]
           analyzes every GPX in the drop folder (default routes.inbox_dir), moving each to
           done/ or failed/; --json prints one JSON object (for a scheduled job)
+list      [--query TEXT]          saved analyses, one line each
+show      REF [--marks "12.5 Aid 1;20 Aid 2"] [--target 3:15]
+          one analysis (id, activity id or part of the name): report, runs and races most like
+          it with a time range, race plan
+races     [--analyze N] [--budget SECONDS] [--type trail|road]
+          every race in the race log with its analysis; analyzes up to N missing ones
 validate  [--min-dplus 150] [--dem copernicus|none] [--limit N]
           compares the analyzer's D+ with the official D+ of past races in the race log
           (each race matched to the longest run recorded that day).
@@ -22,7 +28,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from myrun.config import RUN_SPORTS, load_config
+from myrun.config import load_config
 from myrun.optional import read_races
 from myrun.routes import inbox, osm
 from myrun.routes.dem import DemError
@@ -35,12 +41,8 @@ ACCEPT_DPLUS = 0.10
 
 
 def _race_activity(conn, day: pd.Timestamp) -> str | None:
-    marks = ",".join("?" * len(RUN_SPORTS))
-    row = conn.execute(
-        "SELECT a.activityId FROM Activity a JOIN ActivityStream s ON s.activityId = a.activityId "
-        f"AND s.streamType = 'latlng' WHERE substr(a.startDateTime, 1, 10) = ? AND a.sportType IN ({marks}) "
-        "ORDER BY a.distance DESC LIMIT 1", (f"{day:%Y-%m-%d}", *RUN_SPORTS)).fetchone()
-    return row[0] if row else None
+    from myrun.routes.tools import race_activity
+    return race_activity(conn, day)
 
 
 def validate(args, cfg) -> int:
@@ -113,6 +115,18 @@ def main(argv: list[str] | None = None) -> int:
     ot = sub.add_parser("osm-tags", help="extract OSM way tags from a .pbf (once per OSM refresh)")
     ot.add_argument("--pbf", required=True, help="OSM extract, e.g. cataluna-latest.osm.pbf")
     ot.add_argument("--config", help="myrun config file")
+    ls = sub.add_parser("list", help="saved analyses")
+    ls.add_argument("--query", default="")
+    sh = sub.add_parser("show", help="one saved analysis, with similar runs and a race plan")
+    sh.add_argument("ref", help="analysis id, activity id or part of the route name")
+    sh.add_argument("--marks", default="", help="'km name' marks, separated by ; or new lines")
+    sh.add_argument("--target", default="", help="target finish time h:mm")
+    rc = sub.add_parser("races", help="every race of the race log with its analysis")
+    rc.add_argument("--analyze", type=int, default=3, help="analyze up to N races without one")
+    rc.add_argument("--budget", type=float, default=90.0, help="start no analysis after N seconds")
+    rc.add_argument("--type", default="", help="trail, road or mixed")
+    for p in (ls, sh, rc):
+        p.add_argument("--config", help="myrun config file")
     va = sub.add_parser("validate", help="check D+ against past races in the race log")
     va.add_argument("--min-dplus", type=float, default=150.0)
     va.add_argument("--limit", type=int, default=0)
@@ -126,6 +140,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "validate":
         return validate(args, cfg)
+    if args.command in ("list", "show", "races"):
+        from myrun.routes import tools
+        try:
+            if args.command == "list":
+                print(tools.list_text(cfg, args.query))
+            elif args.command == "show":
+                print(tools.show_text(cfg, args.ref, args.marks.replace(";", "\n"), args.target))
+            else:
+                print(tools.races_text(cfg, analyze_max=max(0, args.analyze), budget_s=args.budget,
+                                       kind=args.type))
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "inbox":
         return _inbox(args, cfg)
     if args.command == "osm-tags":

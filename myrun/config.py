@@ -40,6 +40,7 @@ class Config:
     race_log_date_format: str = "%d/%m/%Y"
     wellness_columns: dict[str, str] = field(default_factory=dict)
     sfs_url: str | None = None
+    dashboard_url: str | None = None                    # links.dashboard_url: this dashboard, for links in chat
     max_hr: int | None = None                           # None: observed from recent runs
     hr_zone_upper_bounds: tuple[int, ...] | None = None  # None: calculated from max_hr
     easy_hr_band: tuple[int, int] | None = None          # None: calculated from max_hr
@@ -63,7 +64,7 @@ _TOP = {"strava_db", "cache_dir", "inputs", "race_log_columns", "race_log_date_f
         "hr", "thresholds", "devices", "routes"}
 _INPUTS = {"wellness_parquet", "plan_csv", "race_log_csv", "garmin_activities"}
 _OLD_INPUTS = {"garmin_activities_parquet": "garmin_activities"}   # still accepted
-_LINKS = {"statistics_for_strava_url"}
+_LINKS = {"statistics_for_strava_url", "dashboard_url"}
 _ROUTES = {"valhalla_url", "osm_way_tags", "surface_rules", "inbox_dir", "inbox_label"}
 _HR = {"max_hr", "zone_upper_bounds", "easy_band", "sensors", "sensors_worn"}
 _THRESHOLDS = {"mixed_hilliness_m_per_km", "efficiency_max_hilliness_m_per_km",
@@ -173,6 +174,8 @@ def load_config(path: str | Path | None = None) -> Config:
             raise ConfigError(f"{source}: unknown field(s) in 'wellness_columns': "
                               f"{', '.join(unknown)}; allowed: {', '.join(WELLNESS_FIELDS)}")
         kwargs["wellness_columns"] = mapping
+    if links.get("dashboard_url"):
+        kwargs["dashboard_url"] = str(links["dashboard_url"]).rstrip("/")
     if links.get("statistics_for_strava_url"):
         kwargs["sfs_url"] = str(links["statistics_for_strava_url"]).rstrip("/")
     if hr.get("max_hr"):

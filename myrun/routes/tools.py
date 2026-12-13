@@ -1,0 +1,265 @@
+"""Plain-text answers about saved route analyses, for chat (the MCP tools) and the terminal.
+
+list   every saved analysis, one line each
+show   one analysis: its report, the runs and races most like it with a time range, and a
+       race plan when marks or a target time are given (or the GPX has waypoints)
+races  every race in the race log next to its analysis: km, D+, technical km, official time
+       and pace per km-effort; analyzes the races that have none yet, a few per call
+"""
+
+from __future__ import annotations
+
+import time
+from contextlib import closing
+from urllib.parse import urlencode
+
+import pandas as pd
+
+from myrun.config import RUN_SPORTS, Config
+from myrun.optional import read_races
+from myrun.routes import plan, similar, store
+
+def link(folder: str | None, cfg: Config) -> str:
+    """The dashboard's Analysis page (one analysis when `folder` is given); links.dashboard_url
+    in the config, else just the page name."""
+    base = f"{cfg.dashboard_url}/Analysis" if cfg.dashboard_url else "the dashboard's Analysis page"
+    if not folder:
+        return base
+    return f"{base}?{urlencode({'a': folder})}" if cfg.dashboard_url else f"{base} (id {folder})"
+
+
+def _num(v, pattern: str) -> str:
+    return pattern.format(v) if pd.notna(v) else "-"
+
+
+# ---- list ----------------------------------------------------------------------------------
+
+def list_text(cfg: Config, query: str = "", limit: int = 50) -> str:
+    df = store.list_all(cfg)
+    if query:
+        q = query.lower()
+        df = df[df["name"].str.lower().str.contains(q, regex=False)
+                | df["folder"].str.contains(q, regex=False)]
+    if df.empty:
+        return "No saved route analyses" + (f" matching {query!r}." if query else ".")
+    lines = [f"{len(df)} saved route analyses" + (f" matching {query!r}" if query else "")
+             + " (newest first). Ask for one by its id with route_show."]
+    for r in df.head(limit).itertuples():
+        src = f"activity {r.activity_id}" if pd.notna(r.activity_id) and r.activity_id else "GPX"
+        lines.append(f"- {r.name} [id {r.folder}]: {_num(r.distance_km, '{:.1f}')} km, "
+                     f"D+ {_num(r.d_plus_m, '{:.0f}')} m, technical {_num(r.technical_km, '{:.1f}')} km, "
+                     f"{src}, analyzed {str(r.created)[:10]}")
+    if len(df) > limit:
+        lines.append(f"... and {len(df) - limit} more (narrow with a query).")
+    return "\n".join(lines)
+
+
+# ---- show ----------------------------------------------------------------------------------
+
+def resolve(ref: str, cfg: Config) -> str:
+    """A folder name from a folder name, an activity id, or a unique part of a route name."""
+    ref = (ref or "").strip()
+    if not ref:
+        raise ValueError("say which analysis: its id, an activity id or part of its name")
+    df = store.list_all(cfg)
+    if ref in set(df["folder"]):
+        return ref
+    ident = ref.removeprefix("activity-")
+    if ident.isdigit():
+        hit = store.find_activity(ident, cfg)
+        if hit:
+            return hit
+        raise ValueError(f"activity {ident} has no analysis yet (route_analyze makes one)")
+    hits = df[df["name"].str.lower().str.contains(ref.lower(), regex=False)
+              | df["folder"].str.contains(ref.lower(), regex=False)]
+    if len(hits) == 1:
+        return hits.iloc[0]["folder"]
+    if hits.empty:
+        raise ValueError(f"no saved analysis matches {ref!r} (route_list shows them)")
+    options = ", ".join(f"{r.name} [{r.folder}]" for r in hits.head(8).itertuples())
+    raise ValueError(f"{len(hits)} analyses match {ref!r}: {options}. Give the id.")
+
+
+def _activities(cfg: Config) -> pd.DataFrame:
+    from myrun.activities import activities
+    try:
+        return activities(cfg=cfg)
+    except Exception:          # no Strava DB: the comparison is simply left out
+        return pd.DataFrame()
+
+
+def similar_text(meta: dict, cfg: Config, acts: pd.DataFrame | None = None) -> tuple[list[str], tuple | None]:
+    s = meta.get("summary") or {}
+    km, dplus = s.get("distance_km"), s.get("d_plus_m")
+    if not km or dplus is None:
+        return [], None
+    acts = _activities(cfg) if acts is None else acts
+    races, _ = read_races(cfg)
+    run_day = None
+    if meta.get("activity_id") and not acts.empty:
+        hit = acts[acts["activity_id"].astype(str).str.removeprefix("activity-") == str(meta["activity_id"])]
+        run_day = hit["start"].iloc[0] if len(hit) else None
+    like_races = similar.races_like(races, km, dplus, skip_day=run_day)
+    like_runs = similar.runs_like(acts, km, dplus, exclude_id=meta.get("activity_id")) \
+        if not acts.empty else pd.DataFrame()
+    by_race, by_run = similar.estimate(like_races, km, dplus), similar.estimate(like_runs, km, dplus)
+    lines = ["", "Most like this route (estimate from your history, not a prediction: pace per "
+             "km-effort = km + D+/100 of the closest, 25th-75th percentile):"]
+    if by_race:
+        lines.append(f"At race effort: {plan.clock(by_race[0])}-{plan.clock(by_race[2])}")
+    if by_run:
+        lines.append(f"At training effort: {plan.clock(by_run[0])}-{plan.clock(by_run[2])}")
+    for title, df in (("Races (official time)", like_races), ("Trail runs (moving time)", like_runs)):
+        if df is None or df.empty:
+            continue
+        lines.append(f"{title}:")
+        for r in df.itertuples():
+            lines.append(f"- {pd.Timestamp(r.date):%Y-%m-%d} {str(r.name)[:40].strip()}: {r.km:.1f} km, "
+                         f"D+ {r.dplus:.0f} m, {plan.clock(r.seconds)}, "
+                         f"{_pace(r.s_per_km_effort / 60)}/km-effort")
+    if len(lines) == 2:
+        return [], None
+    return lines, by_race or by_run
+
+
+def _pace(min_km: float) -> str:
+    m, sec = int(min_km), int(round((min_km - int(min_km)) * 60))
+    m, sec = (m + 1, 0) if sec == 60 else (m, sec)
+    return f"{m}:{sec:02d}"
+
+
+def plan_text(stored, marks: str, target: str, estimate) -> list[str]:
+    s = stored.meta.get("summary") or {}
+    if stored.points is None or not len(stored.points):
+        return []
+    km = s.get("distance_km") or 0
+    mark_list = plan.parse_marks(marks, km) if marks else (s.get("waypoints") or [])
+    target_s = plan.parse_duration(target) if target else None
+    if target and target_s is None:
+        return ["", f"Race plan: could not read the target time {target!r} (write h:mm)."]
+    if not mark_list and target_s is None:
+        return []
+    if target_s is None:
+        effort = s.get("effort") or {}
+        target_s = effort.get("moving_s") or (estimate[1] if estimate else None)
+    legs = plan.legs(stored.points, mark_list, target_s)
+    lines = ["", "Race plan" + (f" for {plan.clock(target_s)} (time shared by km-effort)"
+                                if target_s else "") + ":"]
+    for _, r in legs.iterrows():
+        times = f", leg {r['leg_time']}, arrive {r['at_time']}" if "leg_time" in legs else ""
+        trail = f", {r['trail']}" if "trail" in legs and r["trail"] else ""
+        lines.append(f"- {r['from']} -> {r['to']} (km {r['at_km']:.1f}): {r['km']:.1f} km, "
+                     f"+{r['d_plus_m']:.0f}/-{r['d_minus_m']:.0f} m{trail}{times}")
+    return lines
+
+
+def show_text(cfg: Config, ref: str, marks: str = "", target: str = "") -> str:
+    folder = resolve(ref, cfg)
+    stored = store.load(folder, cfg)
+    meta = stored.meta
+    text = [meta.get("report") or f"{stored.name}: analyzed before reports were kept; analyze it again."]
+    sim, estimate = similar_text(meta, cfg)
+    text += sim
+    text += plan_text(stored, marks, target, estimate)
+    text += ["", f"On the dashboard (map, interactive profile): {link(folder, cfg)}"]
+    return "\n".join(text)
+
+
+# ---- races ---------------------------------------------------------------------------------
+
+def race_activity(conn, day: pd.Timestamp) -> str | None:
+    """The longest run with GPS recorded on a race day: the race itself, as a rule."""
+    marks = ",".join("?" * len(RUN_SPORTS))
+    row = conn.execute(
+        "SELECT a.activityId FROM Activity a JOIN ActivityStream s ON s.activityId = a.activityId "
+        f"AND s.streamType = 'latlng' WHERE substr(a.startDateTime, 1, 10) = ? AND a.sportType IN ({marks}) "
+        "ORDER BY a.distance DESC LIMIT 1", (f"{day:%Y-%m-%d}", *RUN_SPORTS)).fetchone()
+    return str(row[0]).removeprefix("activity-") if row else None
+
+
+def races_table(cfg: Config, *, analyze_max: int = 0, budget_s: float = 90.0,
+                kind: str = "") -> tuple[pd.DataFrame, dict]:
+    """One row per race of the race log, newest first, with its analysis (if any). Analyzes up
+    to `analyze_max` races that have a GPS run but no analysis, starting none after `budget_s`."""
+    from myrun.routes.analyze import run
+    from myrun.stravadb import open_db
+
+    races, state = read_races(cfg)
+    if races is None:
+        raise ValueError(f"race log not available: {state.message or state.status}")
+    races = races.drop_duplicates(subset=["date", "distance_km"]).sort_values("date", ascending=False)
+    if kind and "type" in races:
+        races = races[races["type"] == kind.lower()]
+    saved = store.list_all(cfg)
+    by_activity = {str(a): f for a, f in zip(saved["activity_id"], saved["folder"])
+                   if pd.notna(a) and a}
+    start, made, failed = time.monotonic(), 0, []
+    rows = []
+    with closing(open_db(cfg)) as conn:
+        for race in races.itertuples():
+            aid = race_activity(conn, race.date)
+            folder = by_activity.get(aid) if aid else None
+            if aid and not folder and made < analyze_max and time.monotonic() - start < budget_s:
+                try:
+                    _, folder = run(activity=aid, cfg=cfg, origin="races")
+                    made += 1
+                    by_activity[aid] = folder
+                except Exception as exc:          # one bad track never stops the table
+                    failed.append(f"{race.name}: {exc}")
+            rows.append({"date": race.date, "race": str(race.name).strip(),
+                         "type": getattr(race, "type", ""), "official_km": race.distance_km,
+                         "official_dplus": getattr(race, "elevation_m", None),
+                         "official_s": getattr(race, "official_time_s", None),
+                         "rank_pct": getattr(race, "rank_pct", None),
+                         "activity_id": aid, "folder": folder})
+    table = pd.DataFrame(rows)
+    if not table.empty:
+        info = {f: store.load(f, cfg).meta.get("summary") or {} for f in table["folder"].dropna()}
+        table["km"] = table["folder"].map(lambda f: info.get(f, {}).get("distance_km"))
+        table["dplus"] = table["folder"].map(lambda f: info.get(f, {}).get("d_plus_m"))
+        table["technical_km"] = table["folder"].map(
+            lambda f: ((info.get(f, {}).get("surface") or {}).get("type_km") or {}).get("technical singletrack"))
+        km = table["km"].fillna(table["official_km"])
+        dplus = table["dplus"].fillna(pd.to_numeric(table["official_dplus"], errors="coerce")).fillna(0)
+        table["s_per_km_effort"] = pd.to_numeric(table["official_s"], errors="coerce") / (km + dplus / 100)
+    stats = {"made": made, "failed": failed,
+             "waiting": int((table["activity_id"].notna() & table["folder"].isna()).sum()) if len(table) else 0,
+             "no_gps": int(table["activity_id"].isna().sum()) if len(table) else 0}
+    return table, stats
+
+
+def races_text(cfg: Config, *, analyze_max: int = 3, budget_s: float = 90.0, kind: str = "") -> str:
+    table, st = races_table(cfg, analyze_max=analyze_max, budget_s=budget_s, kind=kind)
+    if table.empty:
+        return "The race log has no races" + (f" of type {kind}." if kind else ".")
+    lines = [f"{len(table)} races in the race log" + (f" ({kind})" if kind else "")
+             + ", newest first. km and D+ from the analysis (terrain heights) where there is one, "
+             "else the official figures (marked *). Pace per km-effort = official time / "
+             "(km + D+/100): lower is a stronger race, comparable across routes."]
+    for r in table.itertuples():
+        analysed = pd.notna(r.folder)
+        km = r.km if analysed else r.official_km
+        dp = r.dplus if analysed else r.official_dplus
+        star = "" if analysed else "*"
+        parts = [f"{pd.Timestamp(r.date):%Y-%m-%d} {r.race}" + (f" ({r.type})" if r.type else ""),
+                 f"{_num(km, '{:.1f}')} km{star}", f"D+ {_num(dp, '{:.0f}')} m{star}"]
+        if analysed and pd.notna(r.technical_km):
+            parts.append(f"technical {r.technical_km:.1f} km")
+        if pd.notna(r.official_s):
+            parts.append(f"time {plan.clock(r.official_s)}")
+        if pd.notna(r.s_per_km_effort):
+            parts.append(f"{_pace(r.s_per_km_effort / 60)}/km-effort")
+        if pd.notna(r.rank_pct):
+            parts.append(f"top {r.rank_pct:.0f} %")
+        parts.append(f"[id {r.folder}]" if analysed else
+                     "(no analysis yet)" if pd.notna(r.activity_id) else "(no GPS run that day)")
+        lines.append("- " + ", ".join(parts))
+    if st["made"]:
+        lines.append(f"\nAnalyzed {st['made']} race(s) now.")
+    if st["waiting"]:
+        lines.append(f"{st['waiting']} race(s) with a GPS run still have no analysis: call "
+                     "route_races again to analyze the next few.")
+    for f in st["failed"]:
+        lines.append(f"Could not analyze {f}")
+    lines.append(f"\nAll analyses: {link(None, cfg)}")
+    return "\n".join(lines)

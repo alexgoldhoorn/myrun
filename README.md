@@ -347,6 +347,11 @@ Three extras on each analysis:
   `km name` lines. Each leg gets distance, D+/D-, its main trail types and, for a target finish
   time, a share of that time by km-effort. The marks show on the profile; the plan downloads as CSV.
 
+**In chat (MCP).** `route_list`, `route_show` (report, runs most like it, race plan with
+`marks`/`target_time`) and `route_races` (every race in the race log next to its analysis, with
+pace per km-effort; analyzes a few missing races per call) wrap `python -m myrun.routes
+list|show|races`. Races are matched to the longest GPS run on the race day.
+
 Each analysis folder also holds
 `meta.json` (summary, notes, text report), `points.parquet` (for the page) and, for a GPX,
 `source.gpx` (so it can be analyzed again). The same GPX content is the same route: analyzing
