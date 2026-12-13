@@ -476,3 +476,18 @@ def test_delete_is_not_armed_after_switching_routes(with_analysis):
     at.query_params["a"] = other
     at.run()
     assert at.button(key=f"mr-del-{other}").disabled
+
+
+def test_analysis_page_race_plan_splits_the_target(with_analysis):
+    at = run_page("views/analysis.py")
+    assert not at.exception
+    assert "Race plan" in _text(at)
+    marks = next(t for t in at.text_area if t.key.startswith("mr-plan-marks-"))
+    target = next(t for t in at.text_input if t.key.startswith("mr-plan-target-"))
+    marks.set_value("1.5 Top")
+    target.set_value("1:00")
+    at.run()
+    assert not at.exception
+    legs = at.dataframe[-1].value
+    assert list(legs["to"]) == ["Top", "Finish"]
+    assert legs["at_time"].iloc[-1] == "1:00"

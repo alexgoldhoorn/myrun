@@ -7,8 +7,9 @@ import streamlit as st
 
 from myrun import links
 from myrun.config import RUN_SPORTS
+from myrun.optional import read_races
 from myrun.routes import charts as route_charts
-from myrun.routes import inbox, store
+from myrun.routes import inbox, plan, similar, store
 from myrun.routes.analyze import run
 from myrun.routes.dem import DemError
 from myrun.routes.track import TrackError
@@ -194,6 +195,14 @@ if meta.get("activity_id"):
                                      [("Strava", links.strava_url(aid))]), unsafe_allow_html=True)
 
 
+def _pace(min_km) -> str:
+    if min_km is None or not pd.notna(min_km) or min_km <= 0:
+        return ""
+    m, sec = int(min_km), int(round((min_km - int(min_km)) * 60))
+    m, sec = (m + 1, 0) if sec == 60 else (m, sec)
+    return f"{m}:{sec:02d}"
+
+
 def _v(key, pattern, scale=1.0):
     value = s.get(key)
     return "n/a" if value is None else pattern.format(value * scale)
@@ -209,12 +218,20 @@ if surface:
     narrow = sum(type_km.get(t, 0.0) for t in ("singletrack", "technical singletrack", "steps"))
     items += [("Singletrack", f"{narrow:.1f} km"),
               ("Surface known", f"{surface.get('surface_coverage', 0):.0%}")]
+effort = s.get("effort") or {}
+if effort:
+    items += [("Moving time", plan.clock(effort["moving_s"])),
+              ("Pace", f"{_pace(effort['pace_min_km'])} /km" if effort.get("pace_min_km") else "n/a"),
+              ("Avg HR", f"{effort['avg_hr']:.0f} bpm" if effort.get("avg_hr") else "n/a")]
 st.markdown(cards.summary_html(items), unsafe_allow_html=True)
 for note in meta.get("notes") or []:
     st.markdown(cards.note_html(f"Note: {note}"), unsafe_allow_html=True)
 
 if a.points is not None and len(a.points):
-    st.plotly_chart(route_charts.profile_figure(a.points, a.sections))
+    plan_key = f"mr-plan-marks-{a.folder.name}"
+    shown_marks = plan.parse_marks(st.session_state.get(plan_key, plan.format_marks(
+        s.get("waypoints") or [])), s.get("distance_km") or 0)
+    st.plotly_chart(route_charts.profile_figure(a.points, a.sections, shown_marks))
     colour_by = st.radio("Colour the map by", ["trail type", "gradient"], horizontal=True,
                          disabled="trail_type" not in a.points, key="mr-map-colour")
     by = "grade" if colour_by == "gradient" or "trail_type" not in a.points else "trail_type"
@@ -226,13 +243,22 @@ elif "profile" in a.files:
 if len(a.sections):
     st.subheader("Sections")
     secs = a.sections.copy()
+    if "moving_s" in secs:
+        secs["time"] = secs["moving_s"].map(
+            lambda v: f"{int(v) // 60}:{int(v) % 60:02d}" if pd.notna(v) else "")
+        secs["pace"] = secs["pace_min_km"].map(_pace)
+        # text, so a section without a value shows blank instead of "None"
+        secs["vam_m_h"] = secs["vam_m_h"].map(lambda v: f"{v:.0f}" if pd.notna(v) else "")
+        secs["avg_hr"] = secs["avg_hr"].map(lambda v: f"{v:.0f}" if pd.notna(v) else "")
     keep = ["type", "from_km", "to_km", "length_km", "d_plus_m", "d_minus_m", "avg_grade_pct",
-            "max_up_pct", "max_down_pct", "main_type", "technicality", "technical_descent"]
+            "max_up_pct", "max_down_pct", "main_type", "technicality", "technical_descent",
+            "time", "pace", "vam_m_h", "avg_hr"]
     keep = [c for c in keep if c in secs]
     names = {"type": "Type", "from_km": "From km", "to_km": "To km", "length_km": "km",
              "d_plus_m": "D+ m", "d_minus_m": "D- m", "avg_grade_pct": "Avg %",
              "max_up_pct": "Max up %", "max_down_pct": "Max down %", "main_type": "Trail type",
-             "technicality": "Technicality (0-5)", "technical_descent": "Technical descent"}
+             "technicality": "Technicality (0-5)", "technical_descent": "Technical descent",
+             "time": "Time (m:ss)", "pace": "Pace /km", "vam_m_h": "Climb m/h", "avg_hr": "HR"}
     formats = {"from_km": "%.2f", "to_km": "%.2f", "length_km": "%.2f", "d_plus_m": "%.0f",
                "d_minus_m": "%.0f", "avg_grade_pct": "%+.1f", "max_up_pct": "%.0f",
                "max_down_pct": "%.0f", "technicality": "%.1f"}
@@ -248,6 +274,86 @@ if bins:
                          "up km": [bins.get(f"up {b}", 0.0) for b in labels],
                          "down km": [bins.get(f"down {b}", 0.0) for b in labels]})
     st.dataframe(band.round(1), hide_index=True, width="content")
+
+# ---- runs and races like this one ---------------------------------------------------------
+route_km, route_dplus = s.get("distance_km"), s.get("d_plus_m")
+estimate = None
+if route_km and route_dplus is not None:
+    st.subheader("Your runs and races most like this route")
+    races, _ = read_races(cfg)
+    run_day = None
+    if meta.get("activity_id") and not acts.empty:
+        hit = acts[acts["activity_id"].astype(str).str.removeprefix("activity-") == str(meta["activity_id"])]
+        run_day = hit["start"].iloc[0] if len(hit) else None
+    like_races = similar.races_like(races, route_km, route_dplus, skip_day=run_day)
+    like_runs = similar.runs_like(acts, route_km, route_dplus, exclude_id=meta.get("activity_id"))
+    by_race = similar.estimate(like_races, route_km, route_dplus)
+    by_run = similar.estimate(like_runs, route_km, route_dplus)
+    estimate = by_race or by_run
+    est_items = []
+    if by_race:
+        est_items.append(("At race effort", f"{plan.clock(by_race[0])}-{plan.clock(by_race[2])}"))
+    if by_run:
+        est_items.append(("At training effort", f"{plan.clock(by_run[0])}-{plan.clock(by_run[2])}"))
+    if est_items:
+        st.markdown(cards.summary_html(est_items), unsafe_allow_html=True)
+        st.caption("An estimate from your own history, not a prediction: the pace per km-effort "
+                   "(km + D+/100) of the closest races and runs below (25th-75th percentile), "
+                   "applied to this route. Distance, climbing per km and age decide which are close.")
+
+    def _like_table(df: pd.DataFrame, title: str) -> None:
+        if df is None or df.empty:
+            return
+        t = pd.DataFrame({"name": df["name"], "date": pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d"),
+                          "km": df["km"], "dplus": df["dplus"],
+                          "time": df["seconds"].map(plan.clock),
+                          "per_km_effort": (df["s_per_km_effort"] / 60).map(_pace)})
+        st.caption(title)
+        st.dataframe(t, hide_index=True, column_config={
+            "name": "Name", "date": "Date", "km": st.column_config.NumberColumn("km", format="%.1f"),
+            "dplus": st.column_config.NumberColumn("D+ m", format="%.0f"), "time": "Time",
+            "per_km_effort": "Per km-effort"})
+
+    left, right = st.columns(2)
+    with left:
+        _like_table(like_races, "Races (race log, official time)")
+    with right:
+        _like_table(like_runs, "Trail runs (moving time)")
+    if like_races.empty and like_runs.empty:
+        st.caption("No races or trail runs to compare with yet.")
+
+# ---- race plan ---------------------------------------------------------------------------
+if a.points is not None and len(a.points) and route_km:
+    st.subheader("Race plan")
+    left, right = st.columns([2, 1])
+    default_marks = plan.format_marks(s.get("waypoints") or [])
+    marks_text = left.text_area(
+        "Aid stations or other marks, one per line: km and name", value=default_marks,
+        key=f"mr-plan-marks-{a.folder.name}", height=120,
+        help="Taken from the GPX's waypoints when it has them. Example: 12.5 Aid 1")
+    default_target = plan.clock(effort["moving_s"]) if effort else (
+        plan.clock(estimate[1]) if estimate else "")
+    target_text = right.text_input("Target finish time (h:mm)", value=default_target,
+                                   key=f"mr-plan-target-{a.folder.name}")
+    target = plan.parse_duration(target_text)
+    if target_text and target is None:
+        right.caption("Write the time as h:mm, e.g. 3:15.")
+    marks = plan.parse_marks(marks_text, route_km)
+    legs = plan.legs(a.points, marks, target)
+    shown = ["from", "to", "at_km", "km", "d_plus_m", "d_minus_m", "trail", "leg_time", "at_time"]
+    shown = [c for c in shown if c in legs]
+    st.dataframe(legs[shown], hide_index=True, column_config={
+        "from": "From", "to": "To", "at_km": st.column_config.NumberColumn("At km", format="%.1f"),
+        "km": st.column_config.NumberColumn("km", format="%.1f"),
+        "d_plus_m": st.column_config.NumberColumn("D+ m", format="%.0f"),
+        "d_minus_m": st.column_config.NumberColumn("D- m", format="%.0f"),
+        "trail": "Trail type", "leg_time": "Leg time", "at_time": "Time at arrival"})
+    st.caption("The target time is shared out by km-effort (km + D+/100): a leg with a big climb "
+               "gets more time than a flat one of the same length. Descents and terrain are not "
+               "weighed yet." + (" Default: this run's moving time." if effort else
+                                " Default: the middle of the estimate above." if estimate else ""))
+    st.download_button("Race plan (CSV)", legs[shown].round(2).to_csv(index=False),
+                       file_name=f"{a.folder.name}-plan.csv", mime="text/csv", key="mr-dl-plan")
 
 st.subheader("Files")
 cols = st.columns(4)

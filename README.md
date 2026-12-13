@@ -331,7 +331,23 @@ runs without this part and says why. Map data © OpenStreetMap contributors (ODb
 line or the drop folder) and shows one with an interactive profile, a map coloured by trail
 type or gradient, the sections and downloads. A new analysis starts from an activity, an
 uploaded GPX, or the drop folder; the Activity page links to its run's analysis
-(`Analysis?activity=<id>` runs it when there is none yet). Each analysis folder also holds
+(`Analysis?activity=<id>` runs it when there is none yet).
+
+Three extras on each analysis:
+
+- **What the run did.** A track with timestamps (an activity, or a GPX with times) gets moving
+  time, pace, average heart rate and, on climbs, metres up per hour for every section. A stop
+  counts as at most walking speed (0.25 m/s), so an aid station does not inflate a section.
+- **Your runs and races most like this route.** The closest races from the race log (official
+  time) and trail runs (moving time), ranked by distance ratio, climbing per km and age, with
+  their pace per km-effort (km + D+/100). The 25th to 75th percentile of that pace times the
+  route's km-effort gives a time range at race effort and at training effort. It is an
+  estimate from history, not a prediction model.
+- **Race plan.** Marks come from the GPX's waypoints (within 500 m of the route) or are typed as
+  `km name` lines. Each leg gets distance, D+/D-, its main trail types and, for a target finish
+  time, a share of that time by km-effort. The marks show on the profile; the plan downloads as CSV.
+
+Each analysis folder also holds
 `meta.json` (summary, notes, text report), `points.parquet` (for the page) and, for a GPX,
 `source.gpx` (so it can be analyzed again). The same GPX content is the same route: analyzing
 it again reuses its folder.

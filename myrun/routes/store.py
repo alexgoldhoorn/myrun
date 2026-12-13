@@ -27,7 +27,7 @@ SOURCE_GPX = "source.gpx"    # a copy of the input GPX, so the route can be anal
 UPLOADS = "_uploads"          # GPX files uploaded through the dashboard, kept for re-runs
 # The points columns kept for the page (the rest is intermediate).
 POINT_COLUMNS = ["dist_m", "lat", "lon", "ele", "ele_raw", "ele_dem", "trail_type", "surface",
-                 "technicality"]
+                 "technicality", "time_s", "hr"]
 
 
 def routes_dir(cfg: Config | None = None) -> Path:

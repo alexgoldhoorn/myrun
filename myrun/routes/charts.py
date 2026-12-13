@@ -41,7 +41,19 @@ def binned(points: pd.DataFrame) -> pd.DataFrame:
                      for g, b in zip(out["grade"], out["bin"])]
     for col in ("trail_type", "surface"):
         out[col] = points[col].to_numpy()[idx] if col in points else "unknown"
+    from myrun.routes.effort import point_pace
+    pace = point_pace(points)
+    out["pace"] = pace[idx] if pace is not None else np.nan
+    out["hr"] = points["hr"].to_numpy()[idx] if "hr" in points else np.nan
     return out
+
+
+def _pace_text(p: float) -> str:
+    if not np.isfinite(p) or p <= 0 or p > 60:
+        return ""
+    m, s_ = int(p), int(round((p - int(p)) * 60))
+    m, s_ = (m + 1, 0) if s_ == 60 else (m, s_)
+    return f"<br>{m}:{s_:02d} /km"
 
 
 LABELS_MAX = 6        # chosen (by Claude): more labels than this overlap on a phone
@@ -56,7 +68,8 @@ def _labelled(sections: pd.DataFrame):
     return hills[hills["_gain"] >= LABEL_MIN_M].nlargest(LABELS_MAX, "_gain").itertuples()
 
 
-def profile_figure(points: pd.DataFrame, sections: pd.DataFrame | None = None) -> go.Figure:
+def profile_figure(points: pd.DataFrame, sections: pd.DataFrame | None = None,
+                   marks: list[dict] | None = None) -> go.Figure:
     b = binned(points)
     lo, hi = float(np.nanmin(b["ele"])), float(np.nanmax(b["ele"]))
     base = lo - max(10.0, 0.05 * (hi - lo))
@@ -65,8 +78,11 @@ def profile_figure(points: pd.DataFrame, sections: pd.DataFrame | None = None) -
     fig = make_subplots(rows=2 if strip else 1, cols=1, shared_xaxes=True, vertical_spacing=0.03,
                         row_heights=[0.9, 0.1] if strip else [1.0])
     hover = ("km %{x:.2f}<br>%{customdata[0]:.0f} m · %{customdata[1]:+.1f} %"
-             "<br>%{customdata[2]}, %{customdata[3]}<extra></extra>")
-    custom = np.column_stack([b["ele"], b["grade"], b["trail_type"], b["surface"]])
+             "<br>%{customdata[2]}, %{customdata[3]}%{customdata[4]}%{customdata[5]}<extra></extra>")
+    effort = [_pace_text(p) + (f" · HR {h:.0f}" if np.isfinite(h) else "")
+              for p, h in zip(b["pace"], b["hr"])]
+    custom = np.column_stack([b["ele"], b["grade"], b["trail_type"], b["surface"],
+                              effort, [""] * len(b)])
     fig.add_trace(go.Bar(x=b["km"] + width / 2, y=b["ele"] - base, base=base, width=width,
                          marker=dict(color=b["colour"], line=dict(width=0)), customdata=custom,
                          hovertemplate=hover, showlegend=False), row=1, col=1)
@@ -82,6 +98,10 @@ def profile_figure(points: pd.DataFrame, sections: pd.DataFrame | None = None) -
             fig.add_annotation(x=(s.from_km + s.to_km) / 2, y=max(s.ele_from_m, s.ele_to_m),
                                text=f"{label} m · {s.avg_grade_pct:+.0f}%", showarrow=False,
                                yshift=12, font=dict(size=10), row=1, col=1)
+    for m in marks or []:
+        fig.add_vline(x=m["km"], line=dict(color="#555", width=1, dash="dash"), row=1, col=1)
+        fig.add_annotation(x=m["km"], y=1.0, yref="paper", text=m["name"][:18], showarrow=False,
+                           textangle=-90, xanchor="right", yanchor="top", font=dict(size=10))
     if strip:
         for t, colour in TYPE_COLOURS.items():
             m = b["trail_type"] == t

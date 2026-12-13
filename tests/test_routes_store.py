@@ -274,3 +274,12 @@ def test_cli_reports_dem_failure_without_traceback(tmp_path, cfg, capsys, monkey
     monkeypatch.setattr("myrun.routes.__main__.load_config", lambda path=None: cfg)
     assert main(["analyze", "--gpx", str(_gpx(tmp_path))]) == 1
     assert "HTTP 503" in capsys.readouterr().err
+
+
+def test_process_leaves_no_empty_claim_folder(tmp_path, cfg):
+    from myrun.routes import inbox
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    (drop / "x.gpx").write_text("not gpx")
+    inbox.process(drop, cfg, surface=False, settle_s=0)
+    assert not (drop / inbox.CLAIMED).exists()

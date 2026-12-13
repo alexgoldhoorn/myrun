@@ -17,6 +17,7 @@ import pandas as pd
 
 from myrun.config import Config, load_config
 from myrun.routes import dem as dem_mod
+from myrun.routes import effort as effort_mod
 from myrun.routes import osm as osm_mod
 from myrun.routes import store
 from myrun.routes import surface as surface_mod
@@ -121,6 +122,13 @@ def analyze(track: Track, *, step_m: float = DEFAULT_STEP_M, dem: str = "coperni
         points, secs = _add_surface(points, secs, step_m, summary, notes, cfg)
         if "surface" in summary:
             attribution = "; ".join(a for a in (attribution, OSM_ATTRIBUTION) if a)
+    eff = effort_mod.section_effort(points, secs)
+    if eff is not None:
+        secs = pd.concat([secs, eff], axis=1)
+        summary["effort"] = effort_mod.totals(points)
+    if track.waypoints:
+        from myrun.routes.plan import waypoint_km
+        summary["waypoints"] = waypoint_km(points, track.waypoints)
     return Analysis(track, step_m, dem_name, attribution, points, secs, summary, notes)
 
 
@@ -238,6 +246,32 @@ def _surface_cells(r) -> str:
     return f"  {r['main_type']}, {r['surface_coverage']:.0%} known, tech {tech}{flag}"
 
 
+def _hms(seconds: float) -> str:
+    seconds = int(round(seconds))
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
+def _pace(min_km: float) -> str:
+    whole = int(min_km)
+    secs = int(round((min_km - whole) * 60))
+    if secs == 60:
+        whole, secs = whole + 1, 0
+    return f"{whole}:{secs:02d}"
+
+
+def _effort_cells(r) -> str:
+    if not np.isfinite(r.get("moving_s", np.nan)) or r["moving_s"] <= 0:
+        return ""
+    out = f", {_hms(r['moving_s'])}"
+    if np.isfinite(r.get("pace_min_km", np.nan)):
+        out += f" {_pace(r['pace_min_km'])}/km"
+    if np.isfinite(r.get("vam_m_h", np.nan)):
+        out += f" {r['vam_m_h']:.0f} m/h"
+    if np.isfinite(r.get("avg_hr", np.nan)):
+        out += f" HR {r['avg_hr']:.0f}"
+    return out
+
+
 def report(analysis: Analysis) -> str:
     """Plain-text summary and section table, for chat and notes."""
     s = analysis.summary
@@ -284,10 +318,18 @@ def report(analysis: Analysis) -> str:
             lines.append("Technical descents: " + "; ".join(parts))
         else:
             lines.append("Technical descents: none flagged")
+    if s.get("effort"):
+        e = s["effort"]
+        lines.append(f"Run: moving {_hms(e['moving_s'])} (elapsed {_hms(e['elapsed_s'])})"
+                     + (f" · {_pace(e['pace_min_km'])} /km" if e.get("pace_min_km") else "")
+                     + (f" · HR {e['avg_hr']:.0f}" if e.get("avg_hr") else ""))
+    if s.get("waypoints"):
+        lines.append("Waypoints: " + ", ".join(f"{w['name']} km {w['km']:.1f}" for w in s["waypoints"]))
     for note in analysis.notes:
         lines.append(f"Note: {note}")
 
     has_surface = "main_type" in analysis.sections
+    has_effort = "moving_s" in analysis.sections
     lines += ["", "Sections (km, type, length, D+/D-, avg / max gradient over 100 m"
               + (", main trail type, surface known, technicality 0-5):" if has_surface else "):")]
     for _, r in analysis.sections.iterrows():
@@ -296,7 +338,8 @@ def report(analysis: Analysis) -> str:
                  f"{r['max_down_pct'] + 0:.0f}/+{r['max_up_pct'] + 0:.0f} %")
         lines.append(f"- {r['from_km']:5.1f}-{r['to_km']:5.1f} {r['type']:<7} "
                      f"{r['length_km']:4.1f} km  +{abs(r['d_plus_m']):.0f}/-{abs(r['d_minus_m']):.0f} m  "
-                     f"{r['avg_grade_pct']:+.0f} %  {steep}" + (_surface_cells(r) if has_surface else ""))
+                     f"{r['avg_grade_pct']:+.0f} %  {steep}" + (_surface_cells(r) if has_surface else "")
+                     + (_effort_cells(r) if has_effort else ""))
     lines += ["", "Not yet in this version: personal predicted times."]
     if analysis.files:
         lines.append("Files: " + ", ".join(f"{k} {v}" for k, v in analysis.files.items()))

@@ -186,4 +186,8 @@ def process(folder: Path, cfg: Config | None = None, *, surface: bool = True,
     release_stale(folder)
     waiting, ignored = scan(folder, settle_s)
     results = [process_one(p, cfg, surface=surface, origin=origin) for p in waiting]
+    try:
+        (folder / CLAIMED).rmdir()          # only when empty: no stray folder for the user
+    except OSError:
+        pass
     return [r for r in results if r is not None], ignored
