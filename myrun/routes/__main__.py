@@ -3,6 +3,9 @@
 analyze   --gpx FILE | --activity ID  [--step 10] [--dem copernicus|none] [--out DIR] [--no-plot]
           [--no-surface]
 osm-tags  --pbf FILE   OSM way tags for trail type and surface (once per OSM refresh)
+inbox     [--dir DIR] [--json] [--no-surface]
+          analyzes every GPX in the drop folder (default routes.inbox_dir), moving each to
+          done/ or failed/; --json prints one JSON object (for a scheduled job)
 validate  [--min-dplus 150] [--dem copernicus|none] [--limit N]
           compares the analyzer's D+ with the official D+ of past races in the race log
           (each race matched to the longest run recorded that day).
@@ -11,6 +14,7 @@ validate  [--min-dplus 150] [--dem copernicus|none] [--limit N]
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from contextlib import closing
@@ -20,8 +24,8 @@ import pandas as pd
 
 from myrun.config import RUN_SPORTS, load_config
 from myrun.optional import read_races
-from myrun.routes import osm
-from myrun.routes.analyze import analyze, report, save
+from myrun.routes import inbox, osm
+from myrun.routes.analyze import analyze, report, run, save
 from myrun.routes.track import DEFAULT_STEP_M, TrackError, from_activity, from_gpx
 from myrun.stravadb import open_db
 
@@ -97,6 +101,12 @@ def main(argv: list[str] | None = None) -> int:
     an.add_argument("--out", help="output folder (default <cache_dir>/routes/<name>)")
     an.add_argument("--no-plot", action="store_true")
     an.add_argument("--no-surface", action="store_true", help="skip OSM trail type and surface")
+    an.add_argument("--origin", default="cli", help=argparse.SUPPRESS)
+    ib = sub.add_parser("inbox", help="analyze every GPX in the drop folder")
+    ib.add_argument("--dir", help="drop folder (default routes.inbox_dir in the config)")
+    ib.add_argument("--json", action="store_true", help="print one JSON object")
+    ib.add_argument("--no-surface", action="store_true")
+    ib.add_argument("--config", help="myrun config file")
     ot = sub.add_parser("osm-tags", help="extract OSM way tags from a .pbf (once per OSM refresh)")
     ot.add_argument("--pbf", required=True, help="OSM extract, e.g. cataluna-latest.osm.pbf")
     ot.add_argument("--config", help="myrun config file")
@@ -113,20 +123,47 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "validate":
         return validate(args, cfg)
+    if args.command == "inbox":
+        return _inbox(args, cfg)
     if args.command == "osm-tags":
         out = cfg.osm_way_tags or osm.default_path(cfg.cache_dir)
         count = osm.extract_way_tags(Path(args.pbf).expanduser(), out)
         print(f"{count} highway ways written to {out}")
         return 0
     try:
-        track = from_gpx(args.gpx) if args.gpx else from_activity(args.activity, cfg=cfg)
-        result = analyze(track, step_m=args.step, dem=args.dem, surface=not args.no_surface,
-                         cfg=cfg)
+        if args.out or args.no_plot or args.dem != "copernicus":
+            track = from_gpx(args.gpx) if args.gpx else from_activity(args.activity, cfg=cfg)
+            result = analyze(track, step_m=args.step, dem=args.dem, surface=not args.no_surface,
+                             cfg=cfg)
+            save(result, args.out, cfg=cfg, plot=not args.no_plot, origin=args.origin)
+        else:
+            result, _ = run(gpx=args.gpx, activity=args.activity, cfg=cfg, step_m=args.step,
+                            surface=not args.no_surface, origin=args.origin)
     except (TrackError, ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    save(result, args.out, cfg=cfg, plot=not args.no_plot)
     print(report(result))
+    return 0
+
+
+def _inbox(args, cfg) -> int:
+    folder = Path(args.dir).expanduser() if args.dir else cfg.route_inbox
+    if folder is None:
+        print("error: no drop folder: pass --dir or set routes.inbox_dir", file=sys.stderr)
+        return 2
+    if not folder.is_dir():
+        print(f"error: drop folder not found: {folder}", file=sys.stderr)
+        return 2
+    results, ignored = inbox.process(folder, cfg, surface=not args.no_surface)
+    if args.json:
+        print(json.dumps({"folder": str(folder), "results": [r.as_dict() for r in results],
+                          "ignored": ignored}))
+        return 0
+    for r in results:
+        print(f"{r.file}: {r.folder} ({r.distance_km} km, D+ {r.d_plus_m} m)" if r.ok
+              else f"{r.file}: FAILED, {r.error} -> {r.moved_to}")
+    if not results:
+        print("nothing waiting")
     return 0
 
 

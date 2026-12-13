@@ -12,7 +12,8 @@ from tests.fixture import (RACE_COLUMNS, build_fixture, write_garmin_csv, write_
                            write_wellness)
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = ["views/dashboard.py", "views/trends.py", "views/activity.py", "views/explore.py"]
+PAGES = ["views/dashboard.py", "views/trends.py", "views/activity.py", "views/explore.py",
+         "views/analysis.py"]
 
 
 def write_config(tmp_path, db, **inputs) -> Path:
@@ -325,7 +326,7 @@ def test_entrypoint_routes_to_the_dashboard(baseline):
     assert "Dashboard" in [t.value for t in at.title]
     # AppTest exposes no page_link element; each renders as an unknown element in the phone nav row
     nav = next(e for e in at.main if getattr(e, "key", None) == "mr-phone-nav")
-    assert len(nav.children) == 4
+    assert len(nav.children) == 5
 
 
 def test_activity_picker_names_the_session_and_the_date(baseline):
@@ -380,3 +381,52 @@ def test_activity_page_ignores_an_unknown_id_in_the_url(baseline):
     at.query_params["id"] = "no-such-activity"
     at.run()
     assert not at.exception and at.selectbox[0].value
+
+
+@pytest.fixture
+def with_analysis(tmp_path, monkeypatch):
+    """One saved analysis (recorded heights, no network) and a drop folder with a file waiting."""
+    from myrun.config import load_config
+    from myrun.routes import analyze as analyze_mod
+    from myrun.routes.track import from_gpx
+    from tests.test_routes import hill, line_track, write_gpx
+
+    db = build_fixture(tmp_path / "strava.db", date.today())
+    config = write_config(tmp_path, db)
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    raw = yaml.safe_load(config.read_text())
+    raw["routes"] = {"inbox_dir": str(drop), "inbox_label": "the test drop folder"}
+    config.write_text(yaml.safe_dump(raw))
+    monkeypatch.setenv("MYRUN_CONFIG", str(config))
+    cfg = load_config()
+    gpx = write_gpx(tmp_path / "hill.gpx", line_track(hill(), name="Page hill"))
+    a = analyze_mod.analyze(from_gpx(gpx), dem="none", surface=False, cfg=cfg)
+    analyze_mod.save(a, cfg=cfg, origin="test")
+    write_gpx(drop / "waiting.gpx", line_track(hill(), name="Waiting hill"))
+    return cfg
+
+
+def test_analysis_page_shows_saved_analysis_and_waiting_file(with_analysis):
+    at = run_page("views/analysis.py")
+    assert not at.exception and not at.error
+    text = _text(at)
+    assert "Page hill" in text and "the test drop folder" in text
+    assert any("waiting.gpx" in str(m.value) for m in at.markdown)
+    assert len(at.get("plotly_chart")) == 2           # profile and map
+
+
+def test_analysis_page_analyze_now_processes_the_drop_folder(with_analysis, monkeypatch):
+    at = run_page("views/analysis.py")
+    monkeypatch.setattr("myrun.routes.analyze.dem_mod.get_source", lambda name, cache_dir: None)
+    at.button(key="mr-an-drop").click().run()
+    assert not at.exception
+    assert (with_analysis.route_inbox / "done").is_dir()
+    assert "Waiting hill" in _text(at)
+
+
+def test_activity_page_links_to_analysis(baseline):
+    at = run_page("views/activity.py")
+    assert not at.exception
+    assert any("Analyze the route" in str(m.value) and "Strava" in str(m.value) and "./Analysis?activity=" in str(m.value)
+               for m in at.markdown)

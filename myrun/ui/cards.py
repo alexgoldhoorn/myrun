@@ -75,6 +75,19 @@ def links_html(items: list[tuple[str, str | None]]) -> str:
     return f'<div class="mr-links">{parts}</div>' if parts else ""
 
 
+def page_link_html(label: str, page: str, params: dict[str, str],
+                   outgoing: list[tuple[str, str | None]] = ()) -> str:
+    """A link to another page of this app, opened in the same tab (st.page_link only knows
+    pages registered with the router, which a page run on its own does not have), followed
+    on the same row by outgoing links as in links_html."""
+    from urllib.parse import urlencode
+    href = f"./{page}" + (f"?{urlencode(params)}" if params else "")
+    parts = f'<a class="mr-link" href="{escape(href)}" target="_self">{escape(label)}</a>'
+    parts += "".join(f'<a class="mr-link" href="{escape(url)}" target="_blank" rel="noopener">'
+                     f'{escape(text)}</a>' for text, url in outgoing if url)
+    return f'<div class="mr-links">{parts}</div>'
+
+
 _MARKDOWN = str.maketrans({c: f"&#{ord(c)};" for c in "*_`[]~$"})
 
 

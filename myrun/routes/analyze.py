@@ -5,9 +5,11 @@ Phase 1 of the route-analyzer spec: no OSM surface and no personal time predicti
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -16,11 +18,12 @@ import pandas as pd
 from myrun.config import Config, load_config
 from myrun.routes import dem as dem_mod
 from myrun.routes import osm as osm_mod
+from myrun.routes import store
 from myrun.routes import surface as surface_mod
 from myrun.routes.osm import OSM_ATTRIBUTION
 from myrun.routes.profile import (BIN_LABELS, HYSTERESIS_M, bin_shares, climb_totals,
                                   grade_pct, sections, smooth, window_grade)
-from myrun.routes.track import DEFAULT_STEP_M, Track, clean, resample
+from myrun.routes.track import DEFAULT_STEP_M, Track, clean, from_activity, from_gpx, resample
 
 # Chosen (by Claude): when the DEM and the recorded heights disagree on D+ by more than this
 # share, the report says so, because one of them is off on this route.
@@ -150,17 +153,36 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")[:60] or "route"
 
 
+def _default_dir(analysis: Analysis, cfg: Config) -> Path:
+    """`<cache_dir>/routes/<slug>`; activities carry their id (run names repeat). A GPX whose
+    name is already taken by another source gets -2, -3 ...; the same source overwrites."""
+    name = analysis.track.name
+    if analysis.track.source.startswith("activity:"):
+        name = f"{name} {analysis.track.source.removeprefix('activity:activity-')}"
+    root = Path(cfg.cache_dir) / "routes"
+    base = slug(name)
+    for n in range(1, 100):
+        out = root / (base if n == 1 else f"{base}-{n}")
+        meta = out / store.META
+        if not out.exists() or not meta.is_file():
+            return out
+        try:
+            if json.loads(meta.read_text()).get("source") == analysis.track.source:
+                return out
+        except ValueError:
+            return out
+    return root / f"{base}-{datetime.now():%Y%m%d%H%M%S}"
+
+
 def save(analysis: Analysis, out_dir: Path | None = None, *, cfg: Config | None = None,
-         plot: bool = True) -> dict[str, Path]:
-    """Write sections.csv, the resampled route with terrain heights (route.gpx) and the
-    profile plot (profile.png) to `out_dir`, default `<cache_dir>/routes/<name>/`."""
+         plot: bool = True, origin: str = "") -> dict[str, Path]:
+    """Write sections.csv, the resampled route with terrain heights (route.gpx), the profile
+    plot (profile.png), meta.json and points.parquet to `out_dir`, default
+    `<cache_dir>/routes/<name>/`."""
     import gpxpy.gpx
 
     cfg = cfg or load_config()
-    name = analysis.track.name
-    if analysis.track.source.startswith("activity:"):    # run names repeat ("Morning Trail Run")
-        name = f"{name} {analysis.track.source.removeprefix('activity:activity-')}"
-    out = Path(out_dir) if out_dir else cfg.cache_dir / "routes" / slug(name)
+    out = Path(out_dir) if out_dir else _default_dir(analysis, cfg)
     out.mkdir(parents=True, exist_ok=True)
     files: dict[str, Path] = {}
 
@@ -184,8 +206,24 @@ def save(analysis: Analysis, out_dir: Path | None = None, *, cfg: Config | None 
                  f"D+ {s['d_plus_m']:.0f} m · D- {s['d_minus_m']:.0f} m ({analysis.dem_name})")
         files["profile"] = profile_png(analysis.points, analysis.sections, analysis.step_m,
                                        out / "profile.png", title, analysis.attribution)
+    store.write(analysis, out, report(analysis), origin=origin)
+    files["meta"] = out / store.META
     analysis.files = files
     return files
+
+
+def run(*, gpx: str | Path | None = None, activity: str | None = None, cfg: Config | None = None,
+        step_m: float = DEFAULT_STEP_M, surface: bool = True, origin: str = "",
+        out_dir: Path | None = None) -> tuple[Analysis, str]:
+    """Analyze and save one route; returns the analysis and its folder name under routes/.
+    Raises TrackError / ValueError / FileNotFoundError for an unusable input."""
+    cfg = cfg or load_config()
+    if (gpx is None) == (activity is None):
+        raise ValueError("give exactly one of gpx or activity")
+    track = from_gpx(gpx) if gpx is not None else from_activity(str(activity), cfg=cfg)
+    result = analyze(track, step_m=step_m, surface=surface, cfg=cfg)
+    files = save(result, out_dir, cfg=cfg, origin=origin)
+    return result, files["sections"].parent.name
 
 
 def _km(value: float) -> str:

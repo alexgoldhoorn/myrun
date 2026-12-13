@@ -5,6 +5,7 @@ import streamlit as st
 
 from myrun import fmt, links, streams
 from myrun.config import RUN_SPORTS
+from myrun.routes import store as route_store
 from myrun.ui import cards, charts, common
 
 cfg = common.setup("Activity")
@@ -57,11 +58,18 @@ st.markdown(cards.summary_html([
     ("Climb", _fmt(row["elevation_m"], "{:.0f} m")),
 ]), unsafe_allow_html=True)
 
-st.markdown(cards.links_html([
+outgoing = [
     ("Strava", links.strava_url(activity_id)),
     ("statistics-for-strava", links.sfs_url(cfg.sfs_url, activity_id)),
     ("Garmin Connect", links.garmin_url(row.get("garmin_activity_id"))),
-]), unsafe_allow_html=True)
+]
+if row.get("has_streams"):
+    analyzed = route_store.find_activity(activity_id, cfg)
+    st.markdown(cards.page_link_html("Route analysis" if analyzed else "Analyze the route",
+                                     "Analysis", {"activity": str(activity_id)}, outgoing),
+                unsafe_allow_html=True)
+else:
+    st.markdown(cards.links_html(outgoing), unsafe_allow_html=True)
 
 session = row.get("session_name")
 if isinstance(session, str) and session:

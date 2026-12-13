@@ -51,6 +51,9 @@ routes:                               # route analyzer (python -m myrun.routes),
   valhalla_url: http://127.0.0.1:8002 # OSM map matching for surface and trail type
   osm_way_tags: ~/.cache/myrun/osm/way_tags.parquet   # from `python -m myrun.routes osm-tags`
   # surface_rules: ~/my_surface_rules.yaml            # default: myrun/routes/surface_rules.yaml
+  # inbox_dir: ~/routes-inbox          # drop folder: `python -m myrun.routes inbox` analyzes every GPX
+                                      # in it (done/, failed/); the dashboard's Analysis page lists it
+  # inbox_label: "the shared folder routes-inbox"   # how the Analysis page names that folder
 
 hr:                                   # all optional. With nothing set, the maximum heart rate
                                       # is taken from your runs of the last 12 months and the

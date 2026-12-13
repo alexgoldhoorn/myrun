@@ -55,6 +55,8 @@ class Config:
     valhalla_url: str | None = None                     # route analyzer: None = http://127.0.0.1:8002
     osm_way_tags: Path | None = None                    # None = <cache_dir>/osm/way_tags.parquet
     surface_rules: Path | None = None                   # None = the packaged surface_rules.yaml
+    route_inbox: Path | None = None                     # drop folder for GPX files (None = none)
+    route_inbox_label: str | None = None                # how the dashboard names that folder
 
 
 _TOP = {"strava_db", "cache_dir", "inputs", "race_log_columns", "race_log_date_format", "wellness_columns", "links",
@@ -62,7 +64,7 @@ _TOP = {"strava_db", "cache_dir", "inputs", "race_log_columns", "race_log_date_f
 _INPUTS = {"wellness_parquet", "plan_csv", "race_log_csv", "garmin_activities"}
 _OLD_INPUTS = {"garmin_activities_parquet": "garmin_activities"}   # still accepted
 _LINKS = {"statistics_for_strava_url"}
-_ROUTES = {"valhalla_url", "osm_way_tags", "surface_rules"}
+_ROUTES = {"valhalla_url", "osm_way_tags", "surface_rules", "inbox_dir", "inbox_label"}
 _HR = {"max_hr", "zone_upper_bounds", "easy_band", "sensors", "sensors_worn"}
 _THRESHOLDS = {"mixed_hilliness_m_per_km", "efficiency_max_hilliness_m_per_km",
                "grade_class_m_per_km", "load_bands", "stale_hours", "garmin_join_tolerance_s"}
@@ -203,4 +205,8 @@ def load_config(path: str | Path | None = None) -> Config:
     for key in ("osm_way_tags", "surface_rules"):
         if routes.get(key):
             kwargs[key] = _path(routes[key])
+    if routes.get("inbox_dir"):
+        kwargs["route_inbox"] = _path(routes["inbox_dir"])
+    if routes.get("inbox_label"):
+        kwargs["route_inbox_label"] = str(routes["inbox_label"])
     return Config(**kwargs)
