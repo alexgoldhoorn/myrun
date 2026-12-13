@@ -33,9 +33,14 @@ def profile_png(points: pd.DataFrame, sections: pd.DataFrame, step_m: float, pat
     base = np.nanmin(ele) - max(10.0, 0.05 * (np.nanmax(ele) - np.nanmin(ele)))
 
     fig, ax = plt.subplots(figsize=(12, 4.2), dpi=120)
-    for i in range(len(grade)):
-        colours = UP_COLOURS if grade[i] >= 0 else DOWN_COLOURS
-        ax.fill_between(km[i:i + 2], base, ele[i:i + 2], color=colours[bins[i]], linewidth=0)
+    # One filled patch per run of steps with the same colour (one per step took seconds).
+    colour = [(UP_COLOURS if g >= 0 else DOWN_COLOURS)[b] for g, b in zip(grade, bins)]
+    start = 0
+    for i in range(1, len(colour) + 1):
+        if i == len(colour) or colour[i] != colour[start]:
+            ax.fill_between(km[start:i + 1], base, ele[start:i + 1], color=colour[start],
+                            linewidth=0)
+            start = i
     ax.plot(km, ele, color="#333333", linewidth=0.8)
     if "ele_raw" in points and points["ele_raw"].notna().any():
         ax.plot(km, points["ele_raw"], color="#888888", linewidth=0.6, linestyle=":",

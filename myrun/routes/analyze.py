@@ -6,6 +6,7 @@ Phase 1 of the route-analyzer spec: no OSM surface and no personal time predicti
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -114,7 +115,8 @@ def analyze(track: Track, *, step_m: float = DEFAULT_STEP_M, dem: str = "coperni
 
 
 def slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60] or "route"
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")[:60] or "route"
 
 
 def save(analysis: Analysis, out_dir: Path | None = None, *, cfg: Config | None = None,

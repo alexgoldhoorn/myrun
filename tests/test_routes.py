@@ -10,7 +10,7 @@ from myrun.routes.__main__ import main
 from myrun.routes.profile import climb_totals, section_labels, sections, smooth
 from myrun.routes.track import Track, TrackError, clean, from_gpx, haversine_m, resample
 
-LAT0, LON0 = 41.48, 2.27
+LAT0, LON0 = 45.0, 6.0
 M_PER_DEG_LAT = 111_195.0
 
 
@@ -211,3 +211,8 @@ def test_cli_analyze_missing_file(tmp_path, cfg, capsys, monkeypatch):
     monkeypatch.setattr("myrun.routes.__main__.load_config", lambda path=None: cfg)
     assert main(["analyze", "--gpx", str(tmp_path / "nope.gpx"), "--dem", "none"]) == 1
     assert "error" in capsys.readouterr().err
+
+
+def test_slug_transliterates():
+    assert analyze_mod.slug("Antena Solidària 22k") == "antena-solidaria-22k"
+    assert analyze_mod.slug("???") == "route"
