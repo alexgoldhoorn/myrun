@@ -1,0 +1,60 @@
+# Trail type and surface rules for the route analyzer (phase 2). Edit here, not in code.
+# A config file can point `routes.surface_rules` at a copy of this file.
+#
+# trail_type: the first rule whose conditions all hold wins. Conditions on an OSM tag:
+#   a list (tag value is one of them), "*" (tag present), "-" (tag absent).
+#   Special keys: sac_min (sac_scale level >= N, T1 = 1 ... T6 = 6), mtb_min (mtb:scale >= N),
+#   width_min (metres).
+# A way that matches no rule, or a point Valhalla could not match, is "unknown": never a guess.
+trail_type:
+  - {class: steps, highway: [steps]}
+  - {class: road, highway: [motorway, trunk, primary, secondary, tertiary, unclassified,
+                            residential, living_street, service, motorway_link, trunk_link,
+                            primary_link, secondary_link, tertiary_link, road]}
+  - {class: track, highway: [track]}
+  - {class: technical singletrack, highway: [path, footway, bridleway], sac_min: 3}
+  - {class: technical singletrack, highway: [path, footway, bridleway], mtb_min: 2}
+  - {class: technical singletrack, highway: [path, footway, bridleway],
+     trail_visibility: [bad, horrible, no]}
+  - {class: technical singletrack, highway: [path, footway, bridleway],
+     surface: [rock, scree, stone, bare_rock, boulders]}
+  - {class: paved path, highway: [footway, pedestrian, cycleway, path, bridleway],
+     surface: [asphalt, concrete, "concrete:plates", paving_stones, sett, paved, chipseal,
+               metal, wood, unhewn_cobblestone, cobblestone]}
+  - {class: track, highway: [path, bridleway], width_min: 2.5}
+  - {class: singletrack, highway: [path, bridleway]}
+  - {class: singletrack, highway: [footway], surface: "*"}
+  # A footway with no surface tag is often a pavement in town: left unknown.
+
+# Surface group per OSM surface value; a missing tag is "unknown". tracktype fills in for
+# tracks without a surface tag (grade1 is paved or solid, grade2-5 unpaved).
+surface:
+  paved: [asphalt, concrete, "concrete:plates", "concrete:lanes", paving_stones, sett, paved,
+          chipseal, cobblestone, unhewn_cobblestone, metal, wood]
+  compacted: [compacted, fine_gravel]
+  gravel: [gravel, pebblestone, unpaved]
+  dirt: [dirt, ground, earth, grass, mud, sand, woodchips, soil]
+  rocky: [rock, scree, stone, bare_rock, boulders]
+tracktype:
+  grade1: paved
+  grade2: compacted
+  grade3: gravel
+  grade4: dirt
+  grade5: dirt
+
+# Technicality, 0 (none) to 5, per point: the highest of these, plus the steepness bonus.
+technicality:
+  sac_scale: {hiking: 0, mountain_hiking: 1, demanding_mountain_hiking: 2,
+              alpine_hiking: 3, demanding_alpine_hiking: 4, difficult_alpine_hiking: 5}
+  mtb_scale: {"0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 5}
+  surface_group: {rocky: 2, gravel: 1}
+  trail_visibility: {intermediate: 1, bad: 2, horrible: 3, no: 3}
+  trail_type: {technical singletrack: 2, singletrack: 1, steps: 1}
+  steep_bonus: [[15, 1], [25, 2]]       # |gradient over 100 m| >= 15 % adds 1, >= 25 % adds 2
+
+# A descent section is flagged technical when its steepest 100 m is at least this steep
+# AND at least this share of it is narrow (singletrack, technical singletrack, steps)
+# or rocky/gravel.
+technical_descent:
+  min_down_pct: 12
+  min_share: 0.4

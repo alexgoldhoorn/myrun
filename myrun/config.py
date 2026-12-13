@@ -52,13 +52,17 @@ class Config:
     stale_hours: float = 36.0
     garmin_join_tolerance_s: int = 120
     device_owned_from: dict[str, date] = field(default_factory=dict)  # device -> first day it was yours
+    valhalla_url: str | None = None                     # route analyzer: None = http://127.0.0.1:8002
+    osm_way_tags: Path | None = None                    # None = <cache_dir>/osm/way_tags.parquet
+    surface_rules: Path | None = None                   # None = the packaged surface_rules.yaml
 
 
 _TOP = {"strava_db", "cache_dir", "inputs", "race_log_columns", "race_log_date_format", "wellness_columns", "links",
-        "hr", "thresholds", "devices"}
+        "hr", "thresholds", "devices", "routes"}
 _INPUTS = {"wellness_parquet", "plan_csv", "race_log_csv", "garmin_activities"}
 _OLD_INPUTS = {"garmin_activities_parquet": "garmin_activities"}   # still accepted
 _LINKS = {"statistics_for_strava_url"}
+_ROUTES = {"valhalla_url", "osm_way_tags", "surface_rules"}
 _HR = {"max_hr", "zone_upper_bounds", "easy_band", "sensors", "sensors_worn"}
 _THRESHOLDS = {"mixed_hilliness_m_per_km", "efficiency_max_hilliness_m_per_km",
                "grade_class_m_per_km", "load_bands", "stale_hours", "garmin_join_tolerance_s"}
@@ -142,6 +146,7 @@ def load_config(path: str | Path | None = None) -> Config:
 
     inputs = _section(raw, "inputs", _INPUTS | set(_OLD_INPUTS), source)
     links = _section(raw, "links", _LINKS, source)
+    routes = _section(raw, "routes", _ROUTES, source)
     hr = _section(raw, "hr", _HR, source)
     thresholds = _section(raw, "thresholds", _THRESHOLDS, source)
 
@@ -193,4 +198,9 @@ def load_config(path: str | Path | None = None) -> Config:
                                                     "thresholds.garmin_join_tolerance_s", source, kind=int)
     if raw.get("devices"):
         kwargs["device_owned_from"] = _devices(raw["devices"], source)
+    if routes.get("valhalla_url"):
+        kwargs["valhalla_url"] = str(routes["valhalla_url"]).rstrip("/")
+    for key in ("osm_way_tags", "surface_rules"):
+        if routes.get(key):
+            kwargs[key] = _path(routes[key])
     return Config(**kwargs)

@@ -15,6 +15,9 @@ import pandas as pd
 
 from myrun.config import Config, load_config
 from myrun.routes import dem as dem_mod
+from myrun.routes import osm as osm_mod
+from myrun.routes import surface as surface_mod
+from myrun.routes.osm import OSM_ATTRIBUTION
 from myrun.routes.profile import (BIN_LABELS, HYSTERESIS_M, bin_shares, climb_totals,
                                   grade_pct, sections, smooth, window_grade)
 from myrun.routes.track import DEFAULT_STEP_M, Track, clean, resample
@@ -45,7 +48,7 @@ class Analysis:
 
 
 def analyze(track: Track, *, step_m: float = DEFAULT_STEP_M, dem: str = "copernicus",
-            cfg: Config | None = None) -> Analysis:
+            surface: bool = True, cfg: Config | None = None) -> Analysis:
     cfg = cfg or load_config()
     points = resample(clean(track), step_m)
     notes: list[str] = []
@@ -111,7 +114,35 @@ def analyze(track: Track, *, step_m: float = DEFAULT_STEP_M, dem: str = "coperni
     if dem_ok and np.isfinite(raw_up) and up > 0 and abs(raw_up - up) / up > DPLUS_DISAGREE:
         notes.append(f"recorded heights give {raw_up:.0f} m D+ against {up:.0f} m from the DEM "
                      f"({(raw_up - up) / up:+.0%}); one of the two is off on this route")
+    if surface:
+        points, secs = _add_surface(points, secs, step_m, summary, notes, cfg)
+        if "surface" in summary:
+            attribution = "; ".join(a for a in (attribution, OSM_ATTRIBUTION) if a)
     return Analysis(track, step_m, dem_name, attribution, points, secs, summary, notes)
+
+
+def _add_surface(points, secs, step_m, summary, notes, cfg):
+    """Trail type, surface and technicality from OSM; on any failure a note, never a guess."""
+    rules = surface_mod.load_rules(str(cfg.surface_rules) if cfg.surface_rules else None)
+    url = cfg.valhalla_url or surface_mod.DEFAULT_VALHALLA_URL
+    tags_path = cfg.osm_way_tags or osm_mod.default_path(cfg.cache_dir)
+    if not Path(tags_path).is_file():
+        notes.append(f"surface skipped: no OSM way tags at {tags_path} "
+                     "(run `python -m myrun.routes osm-tags --pbf <extract>`)")
+        return points, secs
+    try:
+        matched = surface_mod.match(points, url)
+    except surface_mod.ValhallaError as exc:
+        notes.append(f"surface skipped: {exc}")
+        return points, secs
+    tags = osm_mod.load_way_tags(tags_path, matched["way_id"])
+    points = surface_mod.classify(points, matched, tags, step_m, rules)
+    secs = pd.concat([secs, surface_mod.section_surface(points, secs, rules)], axis=1)
+    summary["surface"] = surface_mod.route_surface(points, step_m)
+    if summary["surface"]["matched_share"] < 0.9:
+        notes.append(f"only {summary['surface']['matched_share']:.0%} of the route matched an "
+                     "OSM way; the rest is unknown (off the map, or GPS too far off)")
+    return points, secs
 
 
 def slug(text: str) -> str:
@@ -126,7 +157,10 @@ def save(analysis: Analysis, out_dir: Path | None = None, *, cfg: Config | None 
     import gpxpy.gpx
 
     cfg = cfg or load_config()
-    out = Path(out_dir) if out_dir else cfg.cache_dir / "routes" / slug(analysis.track.name)
+    name = analysis.track.name
+    if analysis.track.source.startswith("activity:"):    # run names repeat ("Morning Trail Run")
+        name = f"{name} {analysis.track.source.removeprefix('activity:activity-')}"
+    out = Path(out_dir) if out_dir else cfg.cache_dir / "routes" / slug(name)
     out.mkdir(parents=True, exist_ok=True)
     files: dict[str, Path] = {}
 
@@ -156,6 +190,12 @@ def save(analysis: Analysis, out_dir: Path | None = None, *, cfg: Config | None 
 
 def _km(value: float) -> str:
     return f"{value:.1f}"
+
+
+def _surface_cells(r) -> str:
+    tech = "n/a" if pd.isna(r["technicality"]) else f"{r['technicality']:.1f}"
+    flag = "  TECHNICAL DESCENT" if r["technical_descent"] else ""
+    return f"  {r['main_type']}, {r['surface_coverage']:.0%} known, tech {tech}{flag}"
 
 
 def report(analysis: Analysis) -> str:
@@ -190,18 +230,34 @@ def report(analysis: Analysis) -> str:
         parts = [f"{label}% {s['bins_km'][f'{direction} {label}'] / total:.0%}"
                  for label in BIN_LABELS if s["bins_km"][f"{direction} {label}"] > 0]
         lines.append(f"Distance share {direction}: " + ", ".join(parts))
+    if "surface" in s:
+        sf = s["surface"]
+        types = [f"{t} {km / total:.0%}" for t, km in sf["type_km"].items() if km > 0]
+        groups = [f"{g} {km / total:.0%}" for g, km in sf["surface_km"].items() if km > 0]
+        lines.append("Trail type: " + ", ".join(types))
+        lines.append(f"Surface: {', '.join(groups)} (OSM surface known for "
+                     f"{sf['surface_coverage']:.0%} of the route)")
+        tech = analysis.sections[analysis.sections["technical_descent"].astype(bool)]
+        if len(tech):
+            parts = [f"km {r['from_km']:.1f}-{r['to_km']:.1f} ({r['avg_grade_pct']:.0f} %, "
+                     f"max {r['max_down_pct']:.0f} %, {r['main_type']})" for _, r in tech.iterrows()]
+            lines.append("Technical descents: " + "; ".join(parts))
+        else:
+            lines.append("Technical descents: none flagged")
     for note in analysis.notes:
         lines.append(f"Note: {note}")
 
-    lines += ["", "Sections (km, type, length, D+/D-, avg / max gradient over 100 m):"]
+    has_surface = "main_type" in analysis.sections
+    lines += ["", "Sections (km, type, length, D+/D-, avg / max gradient over 100 m"
+              + (", main trail type, surface known, technicality 0-5):" if has_surface else "):")]
     for _, r in analysis.sections.iterrows():
         steep = (f"max {r['max_up_pct']:.0f} %" if r["type"] == "climb" else
                  f"max {r['max_down_pct']:.0f} %" if r["type"] == "descent" else
                  f"{r['max_down_pct'] + 0:.0f}/+{r['max_up_pct'] + 0:.0f} %")
         lines.append(f"- {r['from_km']:5.1f}-{r['to_km']:5.1f} {r['type']:<7} "
                      f"{r['length_km']:4.1f} km  +{abs(r['d_plus_m']):.0f}/-{abs(r['d_minus_m']):.0f} m  "
-                     f"{r['avg_grade_pct']:+.0f} %  {steep}")
-    lines += ["", "Not yet in this version: surface/trail type (OSM) and personal predicted times."]
+                     f"{r['avg_grade_pct']:+.0f} %  {steep}" + (_surface_cells(r) if has_surface else ""))
+    lines += ["", "Not yet in this version: personal predicted times."]
     if analysis.files:
         lines.append("Files: " + ", ".join(f"{k} {v}" for k, v in analysis.files.items()))
     if analysis.attribution:

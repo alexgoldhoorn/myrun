@@ -47,6 +47,11 @@ wellness_columns:                     # only if your file uses other names. fiel
 links:
   statistics_for_strava_url: http://localhost:8080
 
+routes:                               # route analyzer (python -m myrun.routes), all optional
+  valhalla_url: http://127.0.0.1:8002 # OSM map matching for surface and trail type
+  osm_way_tags: ~/.cache/myrun/osm/way_tags.parquet   # from `python -m myrun.routes osm-tags`
+  # surface_rules: ~/my_surface_rules.yaml            # default: myrun/routes/surface_rules.yaml
+
 hr:                                   # all optional. With nothing set, the maximum heart rate
                                       # is taken from your runs of the last 12 months and the
                                       # zones are 60/70/80/90 % of it.

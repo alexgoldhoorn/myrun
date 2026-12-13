@@ -17,6 +17,7 @@ dependencies = [
     "rasterio>=1.5.2",
     "gpxpy>=1.6.2",
     "matplotlib>=3.11.2",
+    "osmium>=4.4.0",
 ]
 
 [dependency-groups]

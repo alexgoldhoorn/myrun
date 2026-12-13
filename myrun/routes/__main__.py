@@ -1,6 +1,8 @@
 """Command line: `python -m myrun.routes analyze|validate`.
 
 analyze   --gpx FILE | --activity ID  [--step 10] [--dem copernicus|none] [--out DIR] [--no-plot]
+          [--no-surface]
+osm-tags  --pbf FILE   OSM way tags for trail type and surface (once per OSM refresh)
 validate  [--min-dplus 150] [--dem copernicus|none] [--limit N]
           compares the analyzer's D+ with the official D+ of past races in the race log
           (each race matched to the longest run recorded that day).
@@ -12,11 +14,13 @@ import argparse
 import logging
 import sys
 from contextlib import closing
+from pathlib import Path
 
 import pandas as pd
 
 from myrun.config import RUN_SPORTS, load_config
 from myrun.optional import read_races
+from myrun.routes import osm
 from myrun.routes.analyze import analyze, report, save
 from myrun.routes.track import DEFAULT_STEP_M, TrackError, from_activity, from_gpx
 from myrun.stravadb import open_db
@@ -51,7 +55,8 @@ def validate(args, cfg) -> int:
             if activity is None:
                 continue
             try:
-                a = analyze(from_activity(activity, cfg=cfg), step_m=args.step, dem=args.dem, cfg=cfg)
+                a = analyze(from_activity(activity, cfg=cfg), step_m=args.step, dem=args.dem,
+                            surface=False, cfg=cfg)
             except (TrackError, ValueError) as exc:
                 print(f"skip {race['name']}: {exc}", file=sys.stderr)
                 continue
@@ -91,6 +96,10 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--activity", help="Strava activity id (from the local mirror)")
     an.add_argument("--out", help="output folder (default <cache_dir>/routes/<name>)")
     an.add_argument("--no-plot", action="store_true")
+    an.add_argument("--no-surface", action="store_true", help="skip OSM trail type and surface")
+    ot = sub.add_parser("osm-tags", help="extract OSM way tags from a .pbf (once per OSM refresh)")
+    ot.add_argument("--pbf", required=True, help="OSM extract, e.g. cataluna-latest.osm.pbf")
+    ot.add_argument("--config", help="myrun config file")
     va = sub.add_parser("validate", help="check D+ against past races in the race log")
     va.add_argument("--min-dplus", type=float, default=150.0)
     va.add_argument("--limit", type=int, default=0)
@@ -104,9 +113,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "validate":
         return validate(args, cfg)
+    if args.command == "osm-tags":
+        out = cfg.osm_way_tags or osm.default_path(cfg.cache_dir)
+        count = osm.extract_way_tags(Path(args.pbf).expanduser(), out)
+        print(f"{count} highway ways written to {out}")
+        return 0
     try:
         track = from_gpx(args.gpx) if args.gpx else from_activity(args.activity, cfg=cfg)
-        result = analyze(track, step_m=args.step, dem=args.dem, cfg=cfg)
+        result = analyze(track, step_m=args.step, dem=args.dem, surface=not args.no_surface,
+                         cfg=cfg)
     except (TrackError, ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -311,6 +311,19 @@ descents with their average and steepest 100 m, the distance in each gradient bi
 recorded heights (buildings, bridges), the recorded heights are used and the report says so.
 `--dem none` uses the recorded heights throughout.
 
+**Trail type and surface (phase 2).** With a [Valhalla](https://github.com/valhalla/valhalla)
+server (`routes.valhalla_url`, default `http://127.0.0.1:8002`) and the OSM way tags extracted
+once from the same `.osm.pbf` the server was built from
+(`python -m myrun.routes osm-tags --pbf cataluna-latest.osm.pbf`), each point is map-matched to
+an OSM way and classified as road, paved path, track, singletrack, technical singletrack, steps
+or unknown, with a surface group (paved, compacted, gravel, dirt, rocky, unknown) and a
+technicality score 0-5 (sac_scale, mtb:scale, trail_visibility, rough surface, steepness).
+Descents that are steep and mostly narrow or rough are flagged as technical. The rules are a
+table in `myrun/routes/surface_rules.yaml` (override with `routes.surface_rules`). OSM tags are
+patchy on small trails: a point with no matching way or tag stays unknown, and the report gives
+the share of the route with a known surface. Without the server or the tags file the analysis
+runs without this part and says why. Map data © OpenStreetMap contributors (ODbL).
+
 `validate` matches each race in the race log with an official D+ to the longest run recorded
 that day and prints both errors. On the author's 19 races it put 17 within 10 % of the
 official value (median error 4 %).
