@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         track = from_gpx(args.gpx) if args.gpx else from_activity(args.activity, cfg=cfg)
         result = analyze(track, step_m=args.step, dem=args.dem, cfg=cfg)
     except (TrackError, ValueError, FileNotFoundError) as exc:
-        print(f"error: {exc}")
+        print(f"error: {exc}", file=sys.stderr)
         return 1
     save(result, args.out, cfg=cfg, plot=not args.no_plot)
     print(report(result))

@@ -210,4 +210,4 @@ def test_cli_analyze_gpx(tmp_path, cfg, capsys, monkeypatch):
 def test_cli_analyze_missing_file(tmp_path, cfg, capsys, monkeypatch):
     monkeypatch.setattr("myrun.routes.__main__.load_config", lambda path=None: cfg)
     assert main(["analyze", "--gpx", str(tmp_path / "nope.gpx"), "--dem", "none"]) == 1
-    assert "error" in capsys.readouterr().out
+    assert "error" in capsys.readouterr().err
