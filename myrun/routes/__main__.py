@@ -3,7 +3,7 @@
 analyze   --gpx FILE | --activity ID  [--step 10] [--dem copernicus|none] [--out DIR] [--no-plot]
           [--no-surface]
 osm-tags  --pbf FILE   OSM way tags for trail type and surface (once per OSM refresh)
-inbox     [--dir DIR] [--json] [--no-surface]
+inbox     [--dir DIR] [--json] [--no-surface] [--settle SECONDS]
           analyzes every GPX in the drop folder (default routes.inbox_dir), moving each to
           done/ or failed/; --json prints one JSON object (for a scheduled job)
 validate  [--min-dplus 150] [--dem copernicus|none] [--limit N]
@@ -106,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     ib.add_argument("--dir", help="drop folder (default routes.inbox_dir in the config)")
     ib.add_argument("--json", action="store_true", help="print one JSON object")
     ib.add_argument("--no-surface", action="store_true")
+    ib.add_argument("--settle", type=float, default=0.0,
+                    help="skip files modified less than this many seconds ago (still uploading)")
     ib.add_argument("--config", help="myrun config file")
     ot = sub.add_parser("osm-tags", help="extract OSM way tags from a .pbf (once per OSM refresh)")
     ot.add_argument("--pbf", required=True, help="OSM extract, e.g. cataluna-latest.osm.pbf")
@@ -154,10 +156,11 @@ def _inbox(args, cfg) -> int:
     if not folder.is_dir():
         print(f"error: drop folder not found: {folder}", file=sys.stderr)
         return 2
-    results, ignored = inbox.process(folder, cfg, surface=not args.no_surface)
+    results, ignored = inbox.process(folder, cfg, surface=not args.no_surface, settle_s=args.settle)
+    waiting = [p.name for p in inbox.scan(folder)[0]]
     if args.json:
         print(json.dumps({"folder": str(folder), "results": [r.as_dict() for r in results],
-                          "ignored": ignored}))
+                          "ignored": ignored, "waiting": waiting}))
         return 0
     for r in results:
         print(f"{r.file}: {r.folder} ({r.distance_km} km, D+ {r.d_plus_m} m)" if r.ok

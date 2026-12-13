@@ -161,3 +161,35 @@ def test_binned_any_length(n):
                         "lon": np.full(n, 6.0), "ele": np.linspace(100, 200, n)})
     b = route_charts.binned(pts)
     assert len(b) == len(range(0, n, 5)) and b["grade"].notna().all()
+
+
+def test_inbox_settle_skips_fresh_files(tmp_path):
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    (drop / "a.gpx").write_text("x")
+    assert inbox.scan(drop, settle_s=60)[0] == []
+    assert len(inbox.scan(drop)[0]) == 1
+
+
+def test_inbox_claim_lost_to_another_run_is_skipped(tmp_path, cfg):
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    path = _gpx(drop, file="a.gpx")
+    claimed = inbox._claim(path)                       # the other run got there first
+    assert claimed.parent.name == inbox.CLAIMED and not path.exists()
+    assert inbox.process_one(path, cfg) is None
+    assert inbox.process(drop, cfg)[0] == []           # hidden while claimed
+
+
+def test_stale_claim_returns_to_the_folder(tmp_path):
+    import time
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    (drop / "a.gpx").write_text("x")
+    old = time.time() - 2 * inbox.STALE_CLAIM_S             # uploaded long ago
+    import os
+    os.utime(drop / "a.gpx", (old, old))
+    inbox._claim(drop / "a.gpx")
+    assert inbox.release_stale(drop) == []                 # a fresh claim is not stale
+    assert inbox.release_stale(drop, now=time.time() + inbox.STALE_CLAIM_S + 1) == ["a.gpx"]
+    assert (drop / "a.gpx").is_file()
