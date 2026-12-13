@@ -14,6 +14,9 @@ dependencies = [
     "zstandard>=0.23",
     "streamlit>=1.48",
     "plotly>=5.24",
+    "rasterio>=1.5.2",
+    "gpxpy>=1.6.2",
+    "matplotlib>=3.11.2",
 ]
 
 [dependency-groups]

@@ -1,0 +1,119 @@
+"""Command line: `python -m myrun.routes analyze|validate`.
+
+analyze   --gpx FILE | --activity ID  [--step 10] [--dem copernicus|none] [--out DIR] [--no-plot]
+validate  [--min-dplus 150] [--dem copernicus|none] [--limit N]
+          compares the analyzer's D+ with the official D+ of past races in the race log
+          (each race matched to the longest run recorded that day).
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from contextlib import closing
+
+import pandas as pd
+
+from myrun.config import RUN_SPORTS, load_config
+from myrun.optional import read_races
+from myrun.routes.analyze import analyze, report, save
+from myrun.routes.track import DEFAULT_STEP_M, TrackError, from_activity, from_gpx
+from myrun.stravadb import open_db
+
+# Spec, phase 1 acceptance: D+ within 10 % of the official value.
+ACCEPT_DPLUS = 0.10
+
+
+def _race_activity(conn, day: pd.Timestamp) -> str | None:
+    marks = ",".join("?" * len(RUN_SPORTS))
+    row = conn.execute(
+        "SELECT a.activityId FROM Activity a JOIN ActivityStream s ON s.activityId = a.activityId "
+        f"AND s.streamType = 'latlng' WHERE substr(a.startDateTime, 1, 10) = ? AND a.sportType IN ({marks}) "
+        "ORDER BY a.distance DESC LIMIT 1", (f"{day:%Y-%m-%d}", *RUN_SPORTS)).fetchone()
+    return row[0] if row else None
+
+
+def validate(args, cfg) -> int:
+    races, state = read_races(cfg)
+    if races is None:
+        print(f"race log not available: {state.message or state.status}")
+        return 1
+    if "elevation_m" not in races:
+        print("race log has no elevation column mapped (race_log_columns.elevation_m)")
+        return 1
+    races = races[pd.to_numeric(races["elevation_m"], errors="coerce") >= args.min_dplus]
+    races = races.drop_duplicates(subset=["date", "elevation_m"])   # the log repeats some rows
+    rows = []
+    with closing(open_db(cfg)) as conn:
+        for _, race in races.sort_values("date", ascending=False).iterrows():
+            activity = _race_activity(conn, race["date"])
+            if activity is None:
+                continue
+            try:
+                a = analyze(from_activity(activity, cfg=cfg), step_m=args.step, dem=args.dem, cfg=cfg)
+            except (TrackError, ValueError) as exc:
+                print(f"skip {race['name']}: {exc}", file=sys.stderr)
+                continue
+            official = float(race["elevation_m"])
+            s = a.summary
+            rows.append({
+                "date": f"{race['date']:%Y-%m-%d}", "race": str(race["name"]).strip()[:28],
+                "km": round(s["distance_km"], 1), "official": official,
+                "analyzer": round(s["d_plus_m"]), "err": (s["d_plus_m"] - official) / official,
+                "recorded": round(s["d_plus_recorded_m"]),
+                "rec_err": (s["d_plus_recorded_m"] - official) / official,
+                "climbs": s["climbs"], "heights": a.dem_name,
+            })
+            if args.limit and len(rows) >= args.limit:
+                break
+    if not rows:
+        print("no race in the log matched a recorded run with GPS")
+        return 1
+    table = pd.DataFrame(rows)
+    ok = table["err"].abs() <= ACCEPT_DPLUS
+    out = table.assign(err=table["err"].map("{:+.0%}".format),
+                       rec_err=table["rec_err"].map("{:+.0%}".format))
+    print(out.to_string(index=False))
+    print(f"\n{ok.sum()} of {len(table)} races within {ACCEPT_DPLUS:.0%} of the official D+ "
+          f"(median |error| {table['err'].abs().median():.1%}; recorded heights "
+          f"{table['rec_err'].abs().median():.1%}).")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m myrun.routes", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    an = sub.add_parser("analyze", help="analyze one route")
+    src = an.add_mutually_exclusive_group(required=True)
+    src.add_argument("--gpx", help="path to a GPX file")
+    src.add_argument("--activity", help="Strava activity id (from the local mirror)")
+    an.add_argument("--out", help="output folder (default <cache_dir>/routes/<name>)")
+    an.add_argument("--no-plot", action="store_true")
+    va = sub.add_parser("validate", help="check D+ against past races in the race log")
+    va.add_argument("--min-dplus", type=float, default=150.0)
+    va.add_argument("--limit", type=int, default=0)
+    for p in (an, va):
+        p.add_argument("--step", type=float, default=DEFAULT_STEP_M, help="resample step (m)")
+        p.add_argument("--dem", default="copernicus", help="copernicus or none")
+        p.add_argument("--config", help="myrun config file")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    cfg = load_config(args.config)
+
+    if args.command == "validate":
+        return validate(args, cfg)
+    try:
+        track = from_gpx(args.gpx) if args.gpx else from_activity(args.activity, cfg=cfg)
+        result = analyze(track, step_m=args.step, dem=args.dem, cfg=cfg)
+    except (TrackError, ValueError, FileNotFoundError) as exc:
+        print(f"error: {exc}")
+        return 1
+    save(result, args.out, cfg=cfg, plot=not args.no_plot)
+    print(report(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

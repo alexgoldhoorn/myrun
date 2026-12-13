@@ -290,6 +290,34 @@ load once and reuse it. Less common helpers live in submodules: `myrun.trends.sh
 `examples/notebook_example.py` is a runnable script with the same calls; try it on the demo
 data with `MYRUN_CONFIG=demo/config.yaml uv run python examples/notebook_example.py`.
 
+## Route analyzer
+
+`python -m myrun.routes` analyzes a route from a GPX file or a recorded activity in the
+statistics-for-strava database (phase 1: elevation only; surface type and personal predicted
+times come later).
+
+```bash
+uv run python -m myrun.routes analyze --gpx race.gpx          # or --activity 20139709284
+uv run python -m myrun.routes validate                        # D+ against the race log
+```
+
+It resamples the route to a fixed step (10 m), replaces the recorded heights with terrain
+heights from Copernicus GLO-30 (downloaded once per 1°×1° tile, ~22 MB, into
+`<cache_dir>/dem/`), smooths them, and reports total D+/D- with a 3 m threshold, climbs and
+descents with their average and steepest 100 m, the distance in each gradient bin
+(<5, 5-10, 10-15, 15-25, >25 %, up and down) and the last 5 km. Outputs go to
+`<cache_dir>/routes/<name>/`: `sections.csv`, `route.gpx` (with terrain heights) and
+`profile.png`. Copernicus is a surface model: where its D+ is more than 25 % above the
+recorded heights (buildings, bridges), the recorded heights are used and the report says so.
+`--dem none` uses the recorded heights throughout.
+
+`validate` matches each race in the race log with an official D+ to the longest run recorded
+that day and prints both errors. On the author's 19 races it put 17 within 10 % of the
+official value (median error 4 %).
+
+Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018,
+provided under COPERNICUS by the European Union and ESA.
+
 ## Notes
 
 - Per-km heart rate is computed from streams and cached in `cache_dir`. The first
