@@ -25,6 +25,7 @@ import pandas as pd
 from myrun.config import RUN_SPORTS, load_config
 from myrun.optional import read_races
 from myrun.routes import inbox, osm
+from myrun.routes.dem import DemError
 from myrun.routes.analyze import analyze, report, run, save
 from myrun.routes.track import DEFAULT_STEP_M, TrackError, from_activity, from_gpx
 from myrun.stravadb import open_db
@@ -141,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result, _ = run(gpx=args.gpx, activity=args.activity, cfg=cfg, step_m=args.step,
                             surface=not args.no_surface, origin=args.origin)
-    except (TrackError, ValueError, FileNotFoundError) as exc:
+    except (TrackError, ValueError, OSError, DemError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(report(result))

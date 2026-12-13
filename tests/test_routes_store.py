@@ -259,3 +259,18 @@ def test_dem_reads_only_a_window_and_matches_bilinear(tmp_path):
     h = d.heights(np.array([45.895, 45.5]), np.array([6.205, 6.5]))
     assert h[0] == pytest.approx(30.0, abs=1e-4)
     assert h[1] == pytest.approx(49.5 + 49.5, abs=1e-3)
+
+
+def test_cli_reports_dem_failure_without_traceback(tmp_path, cfg, capsys, monkeypatch):
+    from myrun.routes.dem import DemError
+
+    class Broken:
+        name, attribution = "broken", ""
+
+        def heights(self, lat, lon):
+            raise DemError("DEM tile X: HTTP 503")
+
+    monkeypatch.setattr(analyze_mod.dem_mod, "get_source", lambda name, cache_dir: Broken())
+    monkeypatch.setattr("myrun.routes.__main__.load_config", lambda path=None: cfg)
+    assert main(["analyze", "--gpx", str(_gpx(tmp_path))]) == 1
+    assert "HTTP 503" in capsys.readouterr().err
