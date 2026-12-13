@@ -3,7 +3,7 @@
 A self-hosted training dashboard for runners who already keep their data in
 [statistics-for-strava](https://github.com/robiningelbrecht/statistics-for-strava). It reads
 that tool's SQLite database (read-only), adds optional wellness, plan, race and Garmin files,
-and answers four questions in a [Streamlit](https://streamlit.io) app. It never contacts
+and answers five questions in a [Streamlit](https://streamlit.io) app. It never contacts
 Strava or Garmin, so it needs no API keys and runs entirely on your own machine.
 
 ![Dashboard page on the synthetic demo data](docs/screenshot-dashboard.png)
@@ -21,6 +21,9 @@ Strava or Garmin, so it needs no API keys and runs entirely on your own machine.
   against your recent runs on the same surface.
 - **Explore**: any metric against any other, per run or per kilometre, grouped by
   hour of day, temperature, surface, climb or descent, and more.
+- **Analysis**: the route of a run or of any GPX file (a race, a planned loop): profile
+  coloured by gradient, climbs and descents, trail type and surface on a map, sections,
+  downloads. See [Route analyzer](#route-analyzer).
 
 Every number comes from a function in the `myrun` Python package, so the same data
 is one import away in a notebook.
@@ -323,6 +326,22 @@ table in `myrun/routes/surface_rules.yaml` (override with `routes.surface_rules`
 patchy on small trails: a point with no matching way or tag stays unknown, and the report gives
 the share of the route with a known surface. Without the server or the tags file the analysis
 runs without this part and says why. Map data © OpenStreetMap contributors (ODbL).
+
+**On the dashboard.** The Analysis page lists every saved analysis (from the page, the command
+line or the drop folder) and shows one with an interactive profile, a map coloured by trail
+type or gradient, the sections and downloads. A new analysis starts from an activity, an
+uploaded GPX, or the drop folder; the Activity page links to its run's analysis
+(`Analysis?activity=<id>` runs it when there is none yet). Each analysis folder also holds
+`meta.json` (summary, notes, text report), `points.parquet` (for the page) and, for a GPX,
+`source.gpx` (so it can be analyzed again). The same GPX content is the same route: analyzing
+it again reuses its folder.
+
+**Drop folder.** Set `routes.inbox_dir` and run `python -m myrun.routes inbox` from a scheduler
+(`--json` for a script, `--settle 60` to leave files that are still uploading): every `.gpx`
+in the folder is analyzed and moved to `done/`, or to `failed/` with a `<name>.txt` reason. A
+failed terrain-height download puts the file back for the next run (for up to 6 hours). Files
+are claimed by a rename into `.processing/`, so the scheduler and the page's "Analyze now"
+never take the same file.
 
 `validate` matches each race in the race log with an official D+ to the longest run recorded
 that day and prints both errors. On the author's 19 races it put 17 within 10 % of the
