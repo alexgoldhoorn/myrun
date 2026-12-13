@@ -40,7 +40,8 @@ def test_run_writes_meta_points_and_source_copy(tmp_path, cfg):
 def test_same_name_other_file_gets_its_own_folder_same_file_overwrites(tmp_path, cfg):
     _, first = analyze_mod.run(gpx=_gpx(tmp_path), cfg=cfg)
     (tmp_path / "b").mkdir()
-    _, second = analyze_mod.run(gpx=_gpx(tmp_path / "b"), cfg=cfg)
+    other = write_gpx(tmp_path / "b" / "hill.gpx", line_track(hill(grade=0.08), name="Test hill"))
+    _, second = analyze_mod.run(gpx=other, cfg=cfg)
     _, again = analyze_mod.run(gpx=_gpx(tmp_path), cfg=cfg)
     assert first == "test-hill" and second == "test-hill-2" and again == "test-hill"
 
@@ -111,7 +112,8 @@ def test_inbox_moves_good_and_bad_files(tmp_path, cfg):
     assert by["good.gpx"].ok and by["good.gpx"].folder == "test-hill"
     assert by["good.gpx"].moved_to.startswith("done/")
     assert not by["broken.gpx"].ok and by["broken.gpx"].error
-    assert len(list((drop / "done").iterdir())) == 1 and len(list((drop / "failed").iterdir())) == 1
+    assert len(list((drop / "done").iterdir())) == 1
+    assert len(list((drop / "failed").glob("*.gpx"))) == 1
     assert sorted(p.name for p in drop.iterdir() if p.is_file()) == [
         ".partial.gpx", "00-README.txt", "notes.txt"]
 
@@ -193,3 +195,67 @@ def test_stale_claim_returns_to_the_folder(tmp_path):
     assert inbox.release_stale(drop) == []                 # a fresh claim is not stale
     assert inbox.release_stale(drop, now=time.time() + inbox.STALE_CLAIM_S + 1) == ["a.gpx"]
     assert (drop / "a.gpx").is_file()
+
+
+def test_dem_outage_puts_the_file_back_then_gives_up(tmp_path, cfg, monkeypatch):
+    import time
+    from myrun.routes.dem import DemError
+
+    class Broken:
+        name, attribution = "broken", ""
+
+        def heights(self, lat, lon):
+            raise DemError("HTTP 503")
+
+    monkeypatch.setattr(analyze_mod.dem_mod, "get_source", lambda name, cache_dir: Broken())
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    _gpx(drop, file="a.gpx")
+    [r], _ = inbox.process(drop, cfg)
+    assert r.retry and not r.ok and (drop / "a.gpx").is_file()
+    assert not (drop / "failed").exists()
+    later = time.time() + inbox.RETRY_FOR_S + 60
+    monkeypatch.setattr(inbox.time, "time", lambda: later)        # hours later
+    [r], _ = inbox.process(drop, cfg)
+    assert not r.retry and r.moved_to.startswith("failed/")
+    assert "for hours" in (drop / r.moved_to).with_name(
+        (drop / r.moved_to).name + ".txt").read_text()
+
+
+def test_failed_file_gets_a_reason_file(tmp_path, cfg):
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    (drop / "broken.gpx").write_text("not xml")
+    [r], _ = inbox.process(drop, cfg)
+    reason = (drop / r.moved_to).with_name((drop / r.moved_to).name + ".txt")
+    assert "could not be analyzed" in reason.read_text()
+
+
+def test_same_gpx_from_another_path_reuses_its_folder(tmp_path, cfg):
+    import shutil
+    src = _gpx(tmp_path, file="race.gpx")
+    _, first = analyze_mod.run(gpx=src, cfg=cfg)
+    (tmp_path / "elsewhere").mkdir()
+    moved = shutil.copy(src, tmp_path / "elsewhere" / "race.gpx")
+    _, again = analyze_mod.run(gpx=moved, cfg=cfg)
+    assert again == first
+
+
+def test_dem_reads_only_a_window_and_matches_bilinear(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from myrun.routes import dem
+
+    d = dem.Copernicus30(tmp_path)
+    d.dir.mkdir(parents=True)
+    name = dem._tile_name(45, 6)
+    grid = np.add.outer(np.arange(100.0), np.arange(100.0)).astype("float32")  # h = row + col
+    with rasterio.open(d.dir / f"{name}.tif", "w", driver="GTiff", height=100, width=100, count=1,
+                       dtype="float32", crs="EPSG:4326", nodata=-9999,
+                       transform=from_origin(6.0, 46.0, 0.01, 0.01)) as out:
+        out.write(grid, 1)
+    # point at pixel centre (row 10, col 20): lat 46 - 10.5*0.01, lon 6 + 20.5*0.01
+    h = d.heights(np.array([45.895, 45.5]), np.array([6.205, 6.5]))
+    assert h[0] == pytest.approx(30.0, abs=1e-4)
+    assert h[1] == pytest.approx(49.5 + 49.5, abs=1e-3)

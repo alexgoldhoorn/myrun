@@ -47,7 +47,7 @@ class Copernicus30:
 
     def __init__(self, cache_dir: Path):
         self.dir = Path(cache_dir) / "dem" / "copernicus-glo30"
-        self._tiles: dict[str, tuple[np.ndarray, object] | None] = {}
+        self._tiles: dict[str, Path | None] = {}
 
     def _path(self, name: str) -> Path | None:
         """The local tile file, downloading it once. None when the tile does not exist (sea)."""
@@ -60,6 +60,7 @@ class Copernicus30:
         self.dir.mkdir(parents=True, exist_ok=True)
         url = COPERNICUS_URL.format(name=name)
         log.info("downloading DEM tile %s", name)
+        tmp = None
         try:
             with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response:
                 fd, tmp = tempfile.mkstemp(dir=self.dir, suffix=".part")
@@ -67,6 +68,7 @@ class Copernicus30:
                     while chunk := response.read(1 << 20):
                         out.write(chunk)
             os.replace(tmp, path)
+            tmp = None
         except urllib.error.HTTPError as exc:
             if exc.code in (403, 404):      # the bucket answers 403 for a key that is not there
                 missing.touch()
@@ -74,37 +76,48 @@ class Copernicus30:
             raise DemError(f"DEM tile {name}: HTTP {exc.code}") from exc
         except OSError as exc:
             raise DemError(f"DEM tile {name}: {exc}") from exc
+        finally:
+            if tmp is not None and os.path.exists(tmp):
+                os.unlink(tmp)          # a half-downloaded tile must not stay behind
         return path
 
-    def _tile(self, lat_floor: int, lon_floor: int):
+    def _tile(self, lat_floor: int, lon_floor: int) -> Path | None:
         name = _tile_name(lat_floor, lon_floor)
         if name not in self._tiles:
-            path = self._path(name)
-            if path is None:
-                self._tiles[name] = None
-            else:
-                import rasterio
-                with rasterio.open(path) as src:
-                    data = src.read(1).astype(float)
-                    if src.nodata is not None:
-                        data[data == src.nodata] = np.nan
-                    self._tiles[name] = (data, src.transform)
+            self._tiles[name] = self._path(name)
         return self._tiles[name]
 
     def heights(self, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
-        """Bilinear terrain height (m) at each point; NaN where there is no tile (sea)."""
+        """Bilinear terrain height (m) at each point; NaN where there is no tile (sea).
+
+        Only the window of each tile around the route is read (float32): a whole tile is
+        3600x3600 pixels, ~100 MB as float64, too much for a small container."""
+        import rasterio
+        from rasterio.windows import Window
+
         lat, lon = np.asarray(lat, float), np.asarray(lon, float)
         out = np.full(len(lat), np.nan)
         keys = np.stack([np.floor(lat), np.floor(lon)], axis=1).astype(int)
         for la, lo in {tuple(k) for k in keys}:
             sel = (keys[:, 0] == la) & (keys[:, 1] == lo)
-            tile = self._tile(la, lo)
-            if tile is None:
+            path = self._tile(la, lo)
+            if path is None:
                 continue
-            data, transform = tile
-            cols, rows = ~transform * (lon[sel], lat[sel])
-            # Pixel centres sit half a pixel in from the corner the transform describes.
-            out[sel] = _bilinear(data, np.asarray(rows) - 0.5, np.asarray(cols) - 0.5)
+            try:
+                with rasterio.open(path) as src:
+                    cols, rows = ~src.transform @ (lon[sel], lat[sel])
+                    # Pixel centres sit half a pixel in from the corner the transform describes.
+                    rows, cols = np.asarray(rows) - 0.5, np.asarray(cols) - 0.5
+                    r0 = int(np.clip(np.floor(rows.min()) - 1, 0, src.height - 2))
+                    c0 = int(np.clip(np.floor(cols.min()) - 1, 0, src.width - 2))
+                    r1 = int(np.clip(np.ceil(rows.max()) + 2, r0 + 2, src.height))
+                    c1 = int(np.clip(np.ceil(cols.max()) + 2, c0 + 2, src.width))
+                    data = src.read(1, window=Window(c0, r0, c1 - c0, r1 - r0)).astype(np.float32)
+                    if src.nodata is not None:
+                        data[data == src.nodata] = np.nan
+            except rasterio.errors.RasterioIOError as exc:
+                raise DemError(f"DEM tile {path.name}: {exc}") from exc
+            out[sel] = _bilinear(data, rows - r0, cols - c0)
         return out
 
 

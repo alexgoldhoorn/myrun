@@ -154,22 +154,24 @@ def slug(text: str) -> str:
 
 
 def _default_dir(analysis: Analysis, cfg: Config) -> Path:
-    """`<cache_dir>/routes/<slug>`; activities carry their id (run names repeat). A GPX whose
-    name is already taken by another source gets -2, -3 ...; the same source overwrites."""
+    """`<cache_dir>/routes/<slug>`; activities carry their id (run names repeat). A folder of
+    the same route (same activity, or same GPX content) is reused; another route with the
+    same name gets -2, -3 ..."""
     name = analysis.track.name
     if analysis.track.source.startswith("activity:"):
         name = f"{name} {analysis.track.source.removeprefix('activity:activity-')}"
     root = Path(cfg.cache_dir) / "routes"
     base = slug(name)
+    want = store.identity(analysis.track.source)
     for n in range(1, 100):
         out = root / (base if n == 1 else f"{base}-{n}")
         meta = out / store.META
         if not out.exists() or not meta.is_file():
             return out
         try:
-            if json.loads(meta.read_text()).get("source") == analysis.track.source:
+            if store.meta_identity(json.loads(meta.read_text())) == want:
                 return out
-        except ValueError:
+        except (OSError, ValueError):
             return out
     return root / f"{base}-{datetime.now():%Y%m%d%H%M%S}"
 

@@ -1,5 +1,7 @@
 """Analysis: route profiles, sections, trail type and surface, for runs and GPX files."""
 
+import hashlib
+
 import pandas as pd
 import streamlit as st
 
@@ -8,6 +10,7 @@ from myrun.config import RUN_SPORTS
 from myrun.routes import charts as route_charts
 from myrun.routes import inbox, store
 from myrun.routes.analyze import run
+from myrun.routes.dem import DemError
 from myrun.routes.track import TrackError
 from myrun.ui import cards, common
 
@@ -23,27 +26,41 @@ def _analyze(**source) -> str | None:
     with st.spinner("Analyzing: terrain heights, sections, trail type and surface…"):
         try:
             _, folder = run(cfg=cfg, origin="dashboard", **source)
-        except (TrackError, ValueError, FileNotFoundError) as exc:
+        except DemError as exc:
+            st.error(f"Terrain heights could not be downloaded right now ({exc}). "
+                     "Try again in a while.")
+            return None
+        except (TrackError, ValueError, OSError) as exc:
             st.error(f"Could not analyze this route: {exc}")
             return None
     return folder
 
 
+def _forget_selection() -> None:
+    for key in [k for k in st.session_state if str(k).startswith("mr_analyses")]:
+        del st.session_state[key]
+
+
 def _select(folder: str) -> None:
     st.query_params.clear()
     st.query_params["a"] = folder
-    st.session_state.pop("mr_analyses", None)       # the table selection follows the URL
+    _forget_selection()                  # the table selection follows the URL
     st.rerun()
 
 
 # ---- ?activity=<id>: from the Activity page ------------------------------------------
 wanted_activity = st.query_params.get("activity")
 if wanted_activity:
-    existing = None if st.query_params.get("rerun") else store.find_activity(wanted_activity, cfg)
+    again = st.query_params.get("rerun")
+    st.query_params.clear()              # before running: a failure must not retry on reload
+    existing = None if again else store.find_activity(wanted_activity, cfg)
     folder = existing or _analyze(activity=wanted_activity)
     if folder:
         _select(folder)
-    st.query_params.clear()
+
+# ---- results of "Analyze now", kept across the rerun that selects the new analysis ----
+for kind, text in st.session_state.pop("mr_drop_results", []):
+    getattr(st, kind)(text)
 
 # ---- new analysis --------------------------------------------------------------------
 saved = store.list_all(cfg)
@@ -75,6 +92,7 @@ with st.expander("New analysis", expanded=saved.empty or bool(waiting)):
         if upload is not None and st.button("Analyze", key="mr-an-upload", type="primary"):
             path = store.keep_upload(upload.name, upload.getvalue(), cfg)
             folder = _analyze(gpx=path)
+            path.unlink(missing_ok=True)     # the analysis keeps its own copy (source.gpx)
             if folder:
                 _select(folder)
     with by_drop:
@@ -88,15 +106,19 @@ with st.expander("New analysis", expanded=saved.empty or bool(waiting)):
                 st.write("Waiting: " + ", ".join(p.name for p in waiting))
                 if st.button("Analyze now", key="mr-an-drop", type="primary"):
                     with st.spinner(f"Analyzing {len(waiting)} file(s)…"):
-                        results, _ = inbox.process(cfg.route_inbox, cfg, origin="dashboard")
-                    for r in results:
-                        if r.ok:
-                            st.success(f"{r.file}: {r.distance_km} km, D+ {r.d_plus_m} m")
-                        else:
-                            st.error(f"{r.file}: {r.error} (moved to {r.moved_to})")
+                        results, _ = inbox.process(cfg.route_inbox, cfg, origin="dashboard",
+                                                   settle_s=10)
+                    st.session_state["mr_drop_results"] = [
+                        ("success", f"{r.file}: {r.distance_km} km, D+ {r.d_plus_m} m") if r.ok
+                        else ("warning", f"{r.file}: {r.error}") if r.retry
+                        else ("error", f"{r.file}: {r.error} (moved to {r.moved_to})")
+                        for r in results] or [("info", "Nothing to analyze (already taken, or "
+                                                       "still uploading).")]
                     good = [r.folder for r in results if r.ok]
                     if good:
                         st.session_state["mr_after_drop"] = good[-1]
+                    else:
+                        st.rerun()
             else:
                 st.caption("Nothing waiting.")
             if ignored:
@@ -123,10 +145,15 @@ table["created"] = pd.to_datetime(table["created"]).dt.strftime("%Y-%m-%d %H:%M"
 shown_cols = ["name", "run_date", "distance_km", "d_plus_m", "d_minus_m", "max_ele_m", "technical_km",
               "kind", "created"]
 wanted = st.query_params.get("a")
+if wanted != st.session_state.get("mr_last_a"):    # the URL changed (back, forward, a link)
+    _forget_selection()
 rows = table.index[table["folder"] == wanted].tolist() or [0]
+# A selection is a row number: the key changes with the list, so a row added or removed by
+# the drop-folder job or the command line never shifts the selection onto another route.
+listing = hashlib.sha1("\n".join(table["folder"]).encode()).hexdigest()[:10]
 picked = st.dataframe(
     table[shown_cols], hide_index=True, on_select="rerun", selection_mode="single-row",
-    key="mr_analyses", selection_default={"selection": {"rows": rows[:1]}},
+    key=f"mr_analyses-{listing}", selection_default={"selection": {"rows": rows[:1]}},
     height=min(36 * (len(table) + 1) + 2, 320),
     column_config={
         "name": st.column_config.TextColumn("Route"),
@@ -139,10 +166,11 @@ picked = st.dataframe(
         "kind": st.column_config.TextColumn("Source"),
         "created": st.column_config.TextColumn("Analyzed"),
     })
-sel = picked.selection.rows if picked is not None else []
+sel = [i for i in (picked.selection.rows if picked is not None else []) if i < len(table)]
 row = table.iloc[sel[0] if sel else rows[0]]
 if st.query_params.get("a") != row["folder"]:
     st.query_params["a"] = row["folder"]
+st.session_state["mr_last_a"] = row["folder"]
 
 # ---- one analysis --------------------------------------------------------------------
 try:
@@ -244,11 +272,13 @@ with st.expander("Manage"):
         folder = _analyze(**again)
         if folder:
             _select(folder)
-    sure = right.checkbox("Yes, delete this analysis", key="mr-del-sure")
-    if right.button("Delete", disabled=not sure, key="mr-del"):
+    # keyed per analysis: a tick on one route never arms Delete on another
+    sure = right.checkbox(f"Yes, delete \"{a.name}\"", key=f"mr-del-sure-{a.folder.name}")
+    if right.button("Delete", disabled=not sure, key=f"mr-del-{a.folder.name}"):
         store.delete(a.folder.name, cfg)
+        st.session_state.pop(f"mr-del-sure-{a.folder.name}", None)
         st.query_params.clear()
-        st.session_state.pop("mr_analyses", None)
+        _forget_selection()
         st.rerun()
 
 if meta.get("attribution"):

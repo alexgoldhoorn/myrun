@@ -403,7 +403,9 @@ def with_analysis(tmp_path, monkeypatch):
     gpx = write_gpx(tmp_path / "hill.gpx", line_track(hill(), name="Page hill"))
     a = analyze_mod.analyze(from_gpx(gpx), dem="none", surface=False, cfg=cfg)
     analyze_mod.save(a, cfg=cfg, origin="test")
-    write_gpx(drop / "waiting.gpx", line_track(hill(), name="Waiting hill"))
+    waiting = write_gpx(drop / "waiting.gpx", line_track(hill(), name="Waiting hill"))
+    old = waiting.stat().st_mtime - 600                    # uploaded ten minutes ago
+    os.utime(waiting, (old, old))
     return cfg
 
 
@@ -430,3 +432,47 @@ def test_activity_page_links_to_analysis(baseline):
     assert not at.exception
     assert any("Analyze the route" in str(m.value) and "Strava" in str(m.value) and "./Analysis?activity=" in str(m.value)
                for m in at.markdown)
+
+
+def _saved_activity(cfg, activity_id, name):
+    from myrun.routes import analyze as analyze_mod
+    from myrun.routes.track import Track
+    from tests.test_routes import hill, line_track
+
+    t = line_track(hill(), name=name)
+    t = Track(t.name, f"activity:activity-{activity_id}", t.lat, t.lon, t.ele)
+    a = analyze_mod.analyze(t, dem="none", surface=False, cfg=cfg)
+    return analyze_mod.save(a, cfg=cfg, plot=False)["sections"].parent.name
+
+
+def test_activity_link_opens_an_existing_analysis_without_rerunning(with_analysis, monkeypatch):
+    folder = _saved_activity(with_analysis, "777", "Linked run")
+    monkeypatch.setattr("myrun.routes.analyze.run",
+                        lambda **kw: (_ for _ in ()).throw(AssertionError("must not run")))
+    at = AppTest.from_file(str(ROOT / "app" / "views/analysis.py"), default_timeout=60)
+    at.query_params["activity"] = "777"
+    at.run()
+    assert not at.exception
+    assert "Linked run" in [h.value for h in at.header]
+    assert at.query_params.get("a") in (folder, [folder])
+
+
+def test_activity_link_failure_shows_an_error_once(with_analysis):
+    at = AppTest.from_file(str(ROOT / "app" / "views/analysis.py"), default_timeout=60)
+    at.query_params["activity"] = "does-not-exist"
+    at.run()
+    assert not at.exception
+    assert any("Could not analyze" in str(e.value) for e in at.error)
+    assert "activity" not in at.query_params        # a reload does not retry
+
+
+def test_delete_is_not_armed_after_switching_routes(with_analysis):
+    other = _saved_activity(with_analysis, "888", "Other run")
+    at = AppTest.from_file(str(ROOT / "app" / "views/analysis.py"), default_timeout=60)
+    at.query_params["a"] = "page-hill"
+    at.run()
+    at.checkbox(key="mr-del-sure-page-hill").check().run()
+    assert not at.button(key="mr-del-page-hill").disabled
+    at.query_params["a"] = other
+    at.run()
+    assert at.button(key=f"mr-del-{other}").disabled
