@@ -12,6 +12,12 @@ show      REF [--marks "12.5 Aid 1;20 Aid 2"] [--target 3:15]
           it with a time range, race plan
 races     [--analyze N] [--budget SECONDS] [--type trail|road]
           every race in the race log with its analysis; analyzes up to N missing ones
+learn     [--limit N] [--budget SECONDS] [--retry]
+          learns where you run slower than the gradient explains, from every run with GPS
+          not seen yet (newest first), then relearns the whole table
+notes     [REF]                   your trail notes, all or those on one route
+note-add  REF FROM_KM TO_KM TEXT  a note on a stretch of a saved analysis
+note-delete ID
 validate  [--min-dplus 150] [--dem copernicus|none] [--limit N]
           compares the analyzer's D+ with the official D+ of past races in the race log
           (each race matched to the longest run recorded that day).
@@ -125,7 +131,21 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("--analyze", type=int, default=3, help="analyze up to N races without one")
     rc.add_argument("--budget", type=float, default=90.0, help="start no analysis after N seconds")
     rc.add_argument("--type", default="", help="trail, road or mixed")
-    for p in (ls, sh, rc):
+    le = sub.add_parser("learn", help="learn the terrain from your runs")
+    le.add_argument("--limit", type=int, default=0, help="at most N new runs (0 = all)")
+    le.add_argument("--budget", type=float, default=0.0, help="start no run after N seconds")
+    le.add_argument("--retry", action="store_true", help="retry runs that failed before")
+    le.add_argument("--quiet", action="store_true", help="no progress lines")
+    nl = sub.add_parser("notes", help="your trail notes")
+    nl.add_argument("ref", nargs="?", default="", help="only those on this analysis")
+    na = sub.add_parser("note-add", help="a note on a stretch of a saved analysis")
+    na.add_argument("ref")
+    na.add_argument("from_km", type=float)
+    na.add_argument("to_km", type=float)
+    na.add_argument("text", nargs="+")
+    nd = sub.add_parser("note-delete", help="delete a trail note")
+    nd.add_argument("id")
+    for p in (ls, sh, rc, le, nl, na, nd):
         p.add_argument("--config", help="myrun config file")
     va = sub.add_parser("validate", help="check D+ against past races in the race log")
     va.add_argument("--min-dplus", type=float, default=150.0)
@@ -140,10 +160,22 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "validate":
         return validate(args, cfg)
-    if args.command in ("list", "show", "races"):
+    if args.command in ("list", "show", "races", "learn", "notes", "note-add", "note-delete"):
         from myrun.routes import tools
         try:
-            if args.command == "list":
+            if args.command == "learn":
+                def progress(n, total, aid, state):
+                    if not args.quiet:
+                        print(f"{n}/{total} {aid}: {state}", file=sys.stderr, flush=True)
+                print(tools.learn_text(cfg, limit=max(0, args.limit), budget_s=args.budget,
+                                       retry=args.retry, progress=progress))
+            elif args.command == "notes":
+                print(tools.notes_text(cfg, args.ref))
+            elif args.command == "note-add":
+                print(tools.note_add_text(cfg, args.ref, args.from_km, args.to_km, " ".join(args.text)))
+            elif args.command == "note-delete":
+                print(tools.note_delete_text(cfg, args.id))
+            elif args.command == "list":
                 print(tools.list_text(cfg, args.query))
             elif args.command == "show":
                 print(tools.show_text(cfg, args.ref, args.marks.replace(";", "\n"), args.target))
@@ -153,6 +185,9 @@ def main(argv: list[str] | None = None) -> int:
         except (ValueError, FileNotFoundError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
+        except tools.terrain.Busy as exc:          # a scheduler's "skip, try next time"
+            print(f"skipped: {exc}", file=sys.stderr)
+            return 75
         return 0
     if args.command == "inbox":
         return _inbox(args, cfg)

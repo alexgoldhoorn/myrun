@@ -27,7 +27,7 @@ SOURCE_GPX = "source.gpx"    # a copy of the input GPX, so the route can be anal
 UPLOADS = "_uploads"          # GPX files uploaded through the dashboard, kept for re-runs
 # The points columns kept for the page (the rest is intermediate).
 POINT_COLUMNS = ["dist_m", "lat", "lon", "ele", "ele_raw", "ele_dem", "trail_type", "surface",
-                 "technicality", "time_s", "hr"]
+                 "technicality", "time_s", "hr", "way_id"]
 
 
 def routes_dir(cfg: Config | None = None) -> Path:
@@ -110,7 +110,10 @@ def write(analysis, out: Path, report_text: str, *, origin: str = "") -> None:
     }
     (out / META).write_text(json.dumps(_plain(meta), indent=1, ensure_ascii=False))
     cols = [c for c in POINT_COLUMNS if c in analysis.points]
-    analysis.points[cols].to_parquet(out / POINTS, index=False)
+    pts = analysis.points[cols].copy()
+    if "way_id" in pts:            # ints and None: a nullable int column, not objects
+        pts["way_id"] = pd.to_numeric(pts["way_id"], errors="coerce").astype("Int64")
+    pts.to_parquet(out / POINTS, index=False)
 
 
 def _row(folder: Path) -> dict:

@@ -346,11 +346,29 @@ Three extras on each analysis:
 - **Race plan.** Marks come from the GPX's waypoints (within 500 m of the route) or are typed as
   `km name` lines. Each leg gets distance, D+/D-, its main trail types and, for a target finish
   time, a share of that time by km-effort. The marks show on the profile; the plan downloads as CSV.
+  Where your runs know the terrain (below), a leg's share is also weighted by it.
+- **What you know of this trail.** Maps miss most of what makes a trail slow: loose stones,
+  roots, sand, holes, bushes. Your runs do not. `python -m myrun.routes learn` goes through
+  every run with GPS (Run, TrailRun; new ones only, so run it daily) and learns your own grade
+  curve (pace per 2 % gradient band, relative to that run's flat pace). Then, per place (the
+  OSM way and a ~100 m cell), it measures how much slower you were than that curve and the
+  running around it (5 km rolling median) predict, as the median over your runs. An analysis
+  then shows how much of its route your runs cover, a "Your runs vs grade" column per
+  section and the slow stretches (red on the profile). A place needs 2 runs before it counts.
+  The runs show that a stretch is slow, not why: for that there are
+- **Trail notes.** Your own note on a stretch ("km 12-14: loose rocks, narrow, overgrown in
+  summer"), written on the page, with `note-add` or in chat. The note keeps the place, not the
+  km: it shows (blue on the profile) on every route that passes there, in either direction.
+  Tags (rocks, roots, sand, mud, narrow, overgrown, sun, shade...) are read from the text in
+  English, Spanish, Catalan or Dutch. Notes are kept in `<cache_dir>/routes/_trail/notes.json`:
+  they are typed by hand, so include that file in your backups. The learned tables beside it
+  can be rebuilt with `learn`.
 
-**In chat (MCP).** `route_list`, `route_show` (report, runs most like it, race plan with
-`marks`/`target_time`) and `route_races` (every race in the race log next to its analysis, with
-pace per km-effort; analyzes a few missing races per call) wrap `python -m myrun.routes
-list|show|races`. Races are matched to the longest GPS run on the race day.
+**In chat (MCP).** `route_list`, `route_show` (report, what your runs and notes know of the
+trail, runs most like it, race plan with `marks`/`target_time`), `route_races` (every race in
+the race log next to its analysis, with pace per km-effort; analyzes a few missing races per
+call) and `route_notes`/`route_note_add`/`route_note_delete` wrap `python -m myrun.routes
+list|show|races|notes|note-add|note-delete`. Races are matched to the longest GPS run on the race day.
 
 Each analysis folder also holds
 `meta.json` (summary, notes, text report), `points.parquet` (for the page) and, for a GPX,

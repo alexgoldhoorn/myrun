@@ -1,6 +1,7 @@
 """Analysis: route profiles, sections, trail type and surface, for runs and GPX files."""
 
 import hashlib
+import html
 
 import pandas as pd
 import streamlit as st
@@ -9,7 +10,8 @@ from myrun import links
 from myrun.config import RUN_SPORTS
 from myrun.optional import read_races
 from myrun.routes import charts as route_charts
-from myrun.routes import inbox, plan, similar, store
+from myrun.routes import inbox, plan, similar, store, terrain, trailnotes
+from myrun.routes import tools as route_tools
 from myrun.routes.analyze import run
 from myrun.routes.dem import DemError
 from myrun.routes.track import TrackError
@@ -227,11 +229,20 @@ st.markdown(cards.summary_html(items), unsafe_allow_html=True)
 for note in meta.get("notes") or []:
     st.markdown(cards.note_html(f"Note: {note}"), unsafe_allow_html=True)
 
+know = route_tools.trail_knowledge(a.points, a.sections, cfg)
+spans = [{"from_km": x["from_km"], "to_km": x["to_km"], "kind": "slow",
+          "label": f"{x['slower_pct']:+.0f} %"} for x in know["stretches"]]
+spans += [{"from_km": h["from_km"], "to_km": h["to_km"], "kind": "note",
+           "label": h["note"]["text"]} for h in know["notes"]]
+
 if a.points is not None and len(a.points):
     plan_key = f"mr-plan-marks-{a.folder.name}"
     shown_marks = plan.parse_marks(st.session_state.get(plan_key, plan.format_marks(
         s.get("waypoints") or [])), s.get("distance_km") or 0)
-    st.plotly_chart(route_charts.profile_figure(a.points, a.sections, shown_marks))
+    st.plotly_chart(route_charts.profile_figure(a.points, a.sections, shown_marks, spans))
+    if spans:
+        st.caption("Shaded: red where your past runs were slower than the gradient explains, "
+                   "blue your own trail notes.")
     colour_by = st.radio("Colour the map by", ["trail type", "gradient"], horizontal=True,
                          disabled="trail_type" not in a.points, key="mr-map-colour")
     by = "grade" if colour_by == "gradient" or "trail_type" not in a.points else "trail_type"
@@ -250,21 +261,75 @@ if len(a.sections):
         # text, so a section without a value shows blank instead of "None"
         secs["vam_m_h"] = secs["vam_m_h"].map(lambda v: f"{v:.0f}" if pd.notna(v) else "")
         secs["avg_hr"] = secs["avg_hr"].map(lambda v: f"{v:.0f}" if pd.notna(v) else "")
+    if know["sections"] is not None:
+        secs["vs_grade"] = know["sections"]["slower_pct"].map(
+            lambda v: f"{v:+.0f} %" if pd.notna(v) else "")
     keep = ["type", "from_km", "to_km", "length_km", "d_plus_m", "d_minus_m", "avg_grade_pct",
             "max_up_pct", "max_down_pct", "main_type", "technicality", "technical_descent",
-            "time", "pace", "vam_m_h", "avg_hr"]
+            "vs_grade", "time", "pace", "vam_m_h", "avg_hr"]
     keep = [c for c in keep if c in secs]
     names = {"type": "Type", "from_km": "From km", "to_km": "To km", "length_km": "km",
              "d_plus_m": "D+ m", "d_minus_m": "D- m", "avg_grade_pct": "Avg %",
              "max_up_pct": "Max up %", "max_down_pct": "Max down %", "main_type": "Trail type",
              "technicality": "Technicality (0-5)", "technical_descent": "Technical descent",
-             "time": "Time (m:ss)", "pace": "Pace /km", "vam_m_h": "Climb m/h", "avg_hr": "HR"}
+             "vs_grade": "Your runs vs grade", "time": "Time (m:ss)", "pace": "Pace /km", "vam_m_h": "Climb m/h", "avg_hr": "HR"}
     formats = {"from_km": "%.2f", "to_km": "%.2f", "length_km": "%.2f", "d_plus_m": "%.0f",
                "d_minus_m": "%.0f", "avg_grade_pct": "%+.1f", "max_up_pct": "%.0f",
                "max_down_pct": "%.0f", "technicality": "%.1f"}
     st.dataframe(secs[keep], hide_index=True, column_config={
         c: st.column_config.NumberColumn(names[c], format=formats[c]) if c in formats
         else st.column_config.Column(names[c]) for c in keep})
+
+# ---- what your runs and notes know of this trail -----------------------------------------
+if a.points is not None and len(a.points):
+    st.subheader("What you know of this trail")
+    learned = terrain.load_learned(cfg)
+    if learned is None:
+        st.caption("Not learned from your runs yet: `python -m myrun.routes learn` (a daily job "
+                   "keeps it up to date).")
+    else:
+        k_items = [("Covered by your runs", f"{know['coverage']:.0%}"),
+                   ("Slow stretches", str(len(know["stretches"]))),
+                   ("Your notes on it", str(len(know["notes"])))]
+        st.markdown(cards.summary_html(k_items), unsafe_allow_html=True)
+        st.caption(f"Where you ran before (places with at least {terrain.MIN_RUNS} runs), how much "
+                   "slower you were than your own pace for that gradient, compared with the "
+                   "running around it. Roots, stones, sand, holes, overgrowth, a crowd: the runs "
+                   "show that it is slow, your notes say why.")
+        if know["stretches"]:
+            st.dataframe(pd.DataFrame(know["stretches"]), hide_index=True, width="content",
+                         column_config={
+                             "from_km": st.column_config.NumberColumn("From km", format="%.1f"),
+                             "to_km": st.column_config.NumberColumn("To km", format="%.1f"),
+                             "slower_pct": st.column_config.NumberColumn("Slower than grade",
+                                                                         format="%+.0f %%"),
+                             "runs": st.column_config.NumberColumn("Runs")})
+    for h in know["notes"]:
+        n = h["note"]
+        left, right = st.columns([6, 1])
+        tags = f" · {', '.join(n['tags'])}" if n.get("tags") else ""
+        left.markdown(f"**km {h['from_km']:.1f}-{h['to_km']:.1f}**: {html.escape(n['text'])}  \n"
+                      f"<small>{n.get('created', '')[:10]} · written on "
+                      f"{html.escape(str(n.get('route', '')))} km "
+                      f"{n.get('from_km', 0):g}-{n.get('to_km', 0):g}{tags}</small>",
+                      unsafe_allow_html=True)
+        if right.button("Delete", key=f"mr-note-del-{n['id']}-{h['from_km']}"):
+            trailnotes.delete(cfg, n["id"])
+            st.rerun()
+    with st.form(f"mr-note-form-{a.folder.name}", clear_on_submit=True):
+        st.caption("Add a note on a stretch: it shows on every route that passes there.")
+        c1, c2, c3 = st.columns([1, 1, 4])
+        total_km = float(a.points["dist_m"].iat[-1]) / 1000.0
+        n_from = c1.number_input("From km", 0.0, total_km, 0.0, 0.1, key="mr-note-from")
+        n_to = c2.number_input("To km", 0.0, total_km, min(total_km, 1.0), 0.1, key="mr-note-to")
+        n_text = c3.text_input("Note", placeholder="loose rocks, narrow, overgrown in summer",
+                               key="mr-note-text")
+        if st.form_submit_button("Save note"):
+            try:
+                trailnotes.add(cfg, a.folder.name, n_from, n_to, n_text)
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
 
 bins = s.get("bins_km") or {}
 if bins:
@@ -339,18 +404,24 @@ if a.points is not None and len(a.points) and route_km:
     if target_text and target is None:
         right.caption("Write the time as h:mm, e.g. 3:15.")
     marks = plan.parse_marks(marks_text, route_km)
-    legs = plan.legs(a.points, marks, target)
-    shown = ["from", "to", "at_km", "km", "d_plus_m", "d_minus_m", "trail", "leg_time", "at_time"]
+    factors = know["factors"]["factor"].to_numpy() if know["factors"] is not None else None
+    use_terrain = factors is not None and bool(pd.notna(factors).any())
+    legs = plan.legs(a.points, marks, target, factors if use_terrain else None)
+    if "terrain_pct" in legs:
+        legs["terrain"] = legs["terrain_pct"].map(lambda v: f"{v:+.0f} %" if abs(v) >= 3 else "")
+    shown = ["from", "to", "at_km", "km", "d_plus_m", "d_minus_m", "trail", "terrain",
+             "leg_time", "at_time"]
     shown = [c for c in shown if c in legs]
     st.dataframe(legs[shown], hide_index=True, column_config={
         "from": "From", "to": "To", "at_km": st.column_config.NumberColumn("At km", format="%.1f"),
         "km": st.column_config.NumberColumn("km", format="%.1f"),
         "d_plus_m": st.column_config.NumberColumn("D+ m", format="%.0f"),
         "d_minus_m": st.column_config.NumberColumn("D- m", format="%.0f"),
-        "trail": "Trail type", "leg_time": "Leg time", "at_time": "Time at arrival"})
+        "trail": "Trail type", "terrain": "Terrain (your runs)", "leg_time": "Leg time", "at_time": "Time at arrival"})
     st.caption("The target time is shared out by km-effort (km + D+/100): a leg with a big climb "
-               "gets more time than a flat one of the same length. Descents and terrain are not "
-               "weighed yet." + (" Default: this run's moving time." if effort else
+               "gets more time than a flat one of the same length"
+               + (", and a leg where your runs were slower than the gradient explains gets more "
+                  "again (Terrain)." if use_terrain else ".") + (" Default: this run's moving time." if effort else
                                 " Default: the middle of the estimate above." if estimate else ""))
     st.download_button("Race plan (CSV)", legs[shown].round(2).to_csv(index=False),
                        file_name=f"{a.folder.name}-plan.csv", mime="text/csv", key="mr-dl-plan")

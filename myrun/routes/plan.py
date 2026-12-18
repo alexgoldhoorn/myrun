@@ -78,10 +78,15 @@ def clock(seconds: float) -> str:
     return f"{seconds // 3600}:{seconds % 3600 // 60:02d}"
 
 
-def legs(points: pd.DataFrame, marks: list[dict], target_s: float | None = None) -> pd.DataFrame:
+def legs(points: pd.DataFrame, marks: list[dict], target_s: float | None = None,
+         factors=None) -> pd.DataFrame:
     """One row per leg from start to finish through the marks: km, D+/D-, km-effort, the
     two most common trail types, and with a target the leg time and the time of day offset
-    at its end (cumulative)."""
+    at its end (cumulative).
+
+    `factors` (one per point, NaN where unknown; from terrain.point_factors) is how much
+    slower than the gradient you have been there before: each leg's km-effort is then
+    weighted by its average (unknown counts as 1), and `terrain_pct` says by how much."""
     dist = points["dist_m"].to_numpy() / 1000.0
     ele = points["ele"].to_numpy()
     total = float(dist[-1])
@@ -96,13 +101,19 @@ def legs(points: pd.DataFrame, marks: list[dict], target_s: float | None = None)
         km = b["km"] - a["km"]
         row = {"from": a["name"], "to": b["name"], "at_km": round(b["km"], 2), "km": km,
                "d_plus_m": up, "d_minus_m": down, "km_effort": km_effort(km, up)}
+        if factors is not None:
+            f = np.asarray(factors, dtype=float)[sel]
+            weight = float(np.exp(np.mean(np.log(np.where(np.isfinite(f), f, 1.0))))) if len(f) else 1.0
+            row["terrain_pct"] = (weight - 1) * 100
+            row["weight"] = row["km_effort"] * weight
         if "trail_type" in points:
             mix = points.loc[sel, "trail_type"].value_counts(normalize=True)
             row["trail"] = ", ".join(f"{t} {share:.0%}" for t, share in mix.head(2).items())
         rows.append(row)
     out = pd.DataFrame(rows)
     if target_s and len(out):
-        share = out["km_effort"] / out["km_effort"].sum()
+        w = out["weight"] if "weight" in out else out["km_effort"]
+        share = w / w.sum()
         out["leg_s"] = share * target_s
         out["cum_s"] = out["leg_s"].cumsum()
         out["leg_time"] = out["leg_s"].map(clock)

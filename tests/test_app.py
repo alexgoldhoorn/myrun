@@ -491,3 +491,20 @@ def test_analysis_page_race_plan_splits_the_target(with_analysis):
     legs = at.dataframe[-1].value
     assert list(legs["to"]) == ["Top", "Finish"]
     assert legs["at_time"].iloc[-1] == "1:00"
+
+
+def test_analysis_page_trail_notes(with_analysis):
+    at = run_page("views/analysis.py")
+    assert not at.exception
+    assert "What you know of this trail" in _text(at)
+    at.number_input(key="mr-note-from").set_value(1.0)
+    at.number_input(key="mr-note-to").set_value(1.5)
+    at.text_input(key="mr-note-text").set_value("loose rocks")
+    next(b for b in at.button if b.label == "Save note").click()
+    at.run()
+    assert not at.exception
+    assert "loose rocks" in _text(at) and "rocks, loose" in _text(at)
+    delete = next(b for b in at.button if b.key and b.key.startswith("mr-note-del-"))
+    delete.click()
+    at.run()
+    assert not at.exception and "loose rocks" not in _text(at)

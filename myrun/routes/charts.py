@@ -69,7 +69,10 @@ def _labelled(sections: pd.DataFrame):
 
 
 def profile_figure(points: pd.DataFrame, sections: pd.DataFrame | None = None,
-                   marks: list[dict] | None = None) -> go.Figure:
+                   marks: list[dict] | None = None, spans: list[dict] | None = None) -> go.Figure:
+    """Height profile coloured by gradient, with the sections' labels, dashed lines at
+    `marks` ({km, name}) and shaded `spans` ({from_km, to_km, label, kind}: kind "slow" for a
+    stretch your runs found slow, "note" for one of your trail notes)."""
     b = binned(points)
     lo, hi = float(np.nanmin(b["ele"])), float(np.nanmax(b["ele"]))
     base = lo - max(10.0, 0.05 * (hi - lo))
@@ -98,6 +101,13 @@ def profile_figure(points: pd.DataFrame, sections: pd.DataFrame | None = None,
             fig.add_annotation(x=(s.from_km + s.to_km) / 2, y=max(s.ele_from_m, s.ele_to_m),
                                text=f"{label} m · {s.avg_grade_pct:+.0f}%", showarrow=False,
                                yshift=12, font=dict(size=10), row=1, col=1)
+    for sp in spans or []:
+        colour = "rgba(214,39,40,0.12)" if sp.get("kind") == "slow" else "rgba(31,119,180,0.12)"
+        fig.add_vrect(x0=sp["from_km"], x1=max(sp["to_km"], sp["from_km"] + 0.05), fillcolor=colour,
+                      line_width=0, layer="below", row=1, col=1)
+        fig.add_annotation(x=sp["from_km"], y=1.0, yref="paper", yanchor="bottom", xanchor="left",
+                           text=str(sp.get("label", ""))[:28], showarrow=False,
+                           font=dict(size=9, color="#a33" if sp.get("kind") == "slow" else "#1f5f8b"))
     for m in marks or []:
         fig.add_vline(x=m["km"], line=dict(color="#555", width=1, dash="dash"), row=1, col=1)
         fig.add_annotation(x=m["km"], y=1.0, yref="paper", text=m["name"][:18], showarrow=False,

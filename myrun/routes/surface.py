@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from myrun.routes.profile import window_grade
+from myrun.routes.profile import centred_grade
 
 DEFAULT_VALHALLA_URL = "http://127.0.0.1:8002"
 RULES_FILE = Path(__file__).with_name("surface_rules.yaml")
@@ -183,11 +183,7 @@ def technicality(tags: dict | None, ttype: str, sgroup: str, grade_pct: float, r
 def classify(points: pd.DataFrame, matched: pd.DataFrame, way_tags: pd.DataFrame,
              step_m: float, rules: dict) -> pd.DataFrame:
     """Add trail_type, surface, surface_known, technicality and way_id columns to `points`."""
-    ele = points["ele"].to_numpy()
-    wg = window_grade(ele, step_m)
-    # Gradient over the 100 m centred on each point (edges padded with the nearest value).
-    n_win = len(ele) - len(wg)
-    grade = np.pad(wg, (n_win // 2, n_win - n_win // 2), mode="edge")[:len(ele)]
+    grade = centred_grade(points["ele"].to_numpy(), step_m)
     lookup = way_tags.to_dict("index") if len(way_tags) else {}
     types, groups, known, tech = [], [], [], []
     for way, g in zip(matched["way_id"], grade):

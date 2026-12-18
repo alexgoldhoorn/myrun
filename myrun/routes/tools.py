@@ -1,8 +1,10 @@
 """Plain-text answers about saved route analyses, for chat (the MCP tools) and the terminal.
 
 list   every saved analysis, one line each
-show   one analysis: its report, the runs and races most like it with a time range, and a
-       race plan when marks or a target time are given (or the GPX has waypoints)
+show   one analysis: its report, what your runs and notes say about its terrain, the runs
+       and races most like it with a time range, and a race plan when marks or a target
+       time are given (or the GPX has waypoints)
+notes  your trail notes (all, or those on one route); note_add / note_delete change them
 races  every race in the race log next to its analysis: km, D+, technical km, official time
        and pace per km-effort; analyzes the races that have none yet, a few per call
 """
@@ -13,11 +15,12 @@ import time
 from contextlib import closing
 from urllib.parse import urlencode
 
+import numpy as np
 import pandas as pd
 
 from myrun.config import RUN_SPORTS, Config
 from myrun.optional import read_races
-from myrun.routes import plan, similar, store
+from myrun.routes import plan, similar, store, terrain, trailnotes
 
 def link(folder: str | None, cfg: Config) -> str:
     """The dashboard's Analysis page (one analysis when `folder` is given); links.dashboard_url
@@ -128,7 +131,48 @@ def _pace(min_km: float) -> str:
     return f"{m}:{sec:02d}"
 
 
-def plan_text(stored, marks: str, target: str, estimate) -> list[str]:
+def trail_knowledge(points: pd.DataFrame | None, sections: pd.DataFrame, cfg: Config) -> dict:
+    """What your runs and notes know of this route: per-point factors, per-section
+    slower_pct/known, slow stretches, coverage, and the notes it passes (with km)."""
+    empty = {"factors": None, "sections": None, "stretches": [], "coverage": 0.0, "notes": []}
+    if points is None or not len(points):
+        return empty
+    factors = terrain.point_factors(points, terrain.load_learned(cfg))
+    try:
+        notes = trailnotes.on_route(points, trailnotes.load_all(cfg))
+    except ValueError:
+        notes = []
+    return {"factors": factors,
+            "sections": terrain.section_terrain(points, sections, factors) if len(sections) else None,
+            "stretches": terrain.slow_stretches(points, factors),
+            "coverage": terrain.coverage(factors), "notes": notes}
+
+
+def knowledge_text(k: dict, cfg: Config) -> list[str]:
+    lines = ["", "What you know of this trail:"]
+    learned = terrain.load_learned(cfg)
+    if learned is None:
+        lines.append("- Not learned yet from your runs (python -m myrun.routes learn).")
+    elif k["coverage"] == 0:
+        lines.append("- None of it is where your past runs went (or too few runs there).")
+    else:
+        lines.append(f"- Your past runs cover {k['coverage']:.0%} of it (places with at least "
+                     f"{terrain.MIN_RUNS} runs).")
+        if k["stretches"]:
+            lines.append("- Where you were slower than the gradient explains (roots, rocks, sand, "
+                         "overgrowth, crowds...: the runs do not say which):")
+            for s in k["stretches"][:8]:
+                lines.append(f"  km {s['from_km']:.1f}-{s['to_km']:.1f}: {s['slower_pct']:+.0f} % "
+                             f"({s['runs']} runs)")
+        else:
+            lines.append("- No stretch where you were clearly slower than the gradient explains.")
+    for hit in k["notes"]:
+        lines.append(f"- Your note, km {hit['from_km']:.1f}-{hit['to_km']:.1f}: "
+                     + trailnotes.describe(hit["note"]))
+    return lines
+
+
+def plan_text(stored, marks: str, target: str, estimate, factors=None) -> list[str]:
     s = stored.meta.get("summary") or {}
     if stored.points is None or not len(stored.points):
         return []
@@ -142,12 +186,16 @@ def plan_text(stored, marks: str, target: str, estimate) -> list[str]:
     if target_s is None:
         effort = s.get("effort") or {}
         target_s = effort.get("moving_s") or (estimate[1] if estimate else None)
-    legs = plan.legs(stored.points, mark_list, target_s)
-    lines = ["", "Race plan" + (f" for {plan.clock(target_s)} (time shared by km-effort)"
+    use = factors if factors is not None and np.isfinite(factors).any() else None
+    legs = plan.legs(stored.points, mark_list, target_s, use)
+    how = "km-effort and the terrain your runs know" if use is not None else "km-effort"
+    lines = ["", "Race plan" + (f" for {plan.clock(target_s)} (time shared by {how})"
                                 if target_s else "") + ":"]
     for _, r in legs.iterrows():
         times = f", leg {r['leg_time']}, arrive {r['at_time']}" if "leg_time" in legs else ""
         trail = f", {r['trail']}" if "trail" in legs and r["trail"] else ""
+        if "terrain_pct" in legs and abs(r["terrain_pct"]) >= 3:
+            trail += f", terrain {r['terrain_pct']:+.0f} %"
         lines.append(f"- {r['from']} -> {r['to']} (km {r['at_km']:.1f}): {r['km']:.1f} km, "
                      f"+{r['d_plus_m']:.0f}/-{r['d_minus_m']:.0f} m{trail}{times}")
     return lines
@@ -158,9 +206,12 @@ def show_text(cfg: Config, ref: str, marks: str = "", target: str = "") -> str:
     stored = store.load(folder, cfg)
     meta = stored.meta
     text = [meta.get("report") or f"{stored.name}: analyzed before reports were kept; analyze it again."]
+    k = trail_knowledge(stored.points, stored.sections, cfg)
+    text += knowledge_text(k, cfg)
     sim, estimate = similar_text(meta, cfg)
     text += sim
-    text += plan_text(stored, marks, target, estimate)
+    factors = k["factors"]["factor"].to_numpy() if k["factors"] is not None else None
+    text += plan_text(stored, marks, target, estimate, factors)
     text += ["", f"On the dashboard (map, interactive profile): {link(folder, cfg)}"]
     return "\n".join(text)
 
@@ -263,3 +314,44 @@ def races_text(cfg: Config, *, analyze_max: int = 3, budget_s: float = 90.0, kin
         lines.append(f"Could not analyze {f}")
     lines.append(f"\nAll analyses: {link(None, cfg)}")
     return "\n".join(lines)
+
+
+# ---- trail notes ---------------------------------------------------------------------------
+
+def notes_text(cfg: Config, ref: str = "") -> str:
+    if ref:
+        folder = resolve(ref, cfg)
+        stored = store.load(folder, cfg)
+        hits = trailnotes.on_route(stored.points, trailnotes.load_all(cfg))
+        if not hits:
+            return f"No trail notes on {stored.name} yet (route_note_add writes one)."
+        return "\n".join([f"Trail notes on {stored.name}:"] + [
+            f"- km {h['from_km']:.1f}-{h['to_km']:.1f}: {trailnotes.describe(h['note'])}" for h in hits])
+    notes = trailnotes.load_all(cfg)
+    if not notes:
+        return "No trail notes yet (route_note_add writes one)."
+    return "\n".join([f"{len(notes)} trail notes (newest first):"] + [
+        f"- {trailnotes.describe(n)}" for n in sorted(notes, key=lambda n: n.get("created", ""),
+                                                       reverse=True)])
+
+
+def note_add_text(cfg: Config, ref: str, from_km: float, to_km: float, text: str) -> str:
+    folder = resolve(ref, cfg)
+    note = trailnotes.add(cfg, folder, from_km, to_km, text)
+    tags = f" Tags: {', '.join(note['tags'])}." if note["tags"] else ""
+    return (f"Saved note {note['id']} on {note['route']} km {note['from_km']:g}-{note['to_km']:g}: "
+            f"{note['text']}.{tags} It shows on every analysis whose route passes there.")
+
+
+def note_delete_text(cfg: Config, note_id: str) -> str:
+    note = trailnotes.delete(cfg, note_id.strip())
+    return f"Deleted note {note['id']}: {note['text']}"
+
+
+def learn_text(cfg: Config, *, limit: int = 0, budget_s: float = 0.0, retry: bool = False,
+               progress=None) -> str:
+    r = terrain.collect(cfg, limit=limit, budget_s=budget_s, retry=retry, progress=progress)
+    learned = terrain.load_learned(cfg)
+    places = int((learned["runs"] >= terrain.MIN_RUNS).sum()) if learned is not None else 0
+    return (f"Learned from {r['added']} new run(s) ({r['failed']} failed); {r['seen']} runs seen, "
+            f"{r['waiting']} waiting. {places} places known from at least {terrain.MIN_RUNS} runs.")

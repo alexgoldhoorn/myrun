@@ -144,6 +144,14 @@ def window_grade(ele: np.ndarray, step_m: float, window_m: float = MAX_GRADE_WIN
     return (ele[n:] - ele[:-n]) / (n * step_m) * 100.0
 
 
+def centred_grade(ele: np.ndarray, step_m: float, window_m: float = MAX_GRADE_WINDOW_M) -> np.ndarray:
+    """Gradient (%) over the `window_m` centred on each point, one value per point (the
+    edges take the nearest full window)."""
+    wg = window_grade(ele, step_m, window_m)
+    pad = len(ele) - len(wg)
+    return np.pad(wg, (pad // 2, pad - pad // 2), mode="edge")[:len(ele)]
+
+
 def bin_shares(grade: np.ndarray, step_m: float) -> dict[str, float]:
     """Distance (km) in each gradient bin, separately up ('up <5', ...) and down ('down <5', ...).
     A step with zero gradient counts as up <5."""
