@@ -2,6 +2,7 @@
 
 import hashlib
 import html
+from datetime import date, datetime, time, timedelta
 
 import pandas as pd
 import streamlit as st
@@ -10,7 +11,7 @@ from myrun import links
 from myrun.config import RUN_SPORTS
 from myrun.optional import read_races
 from myrun.routes import charts as route_charts
-from myrun.routes import inbox, plan, similar, store, terrain, trailnotes
+from myrun.routes import conditions, inbox, plan, similar, store, terrain, trailnotes
 from myrun.routes import tools as route_tools
 from myrun.routes.analyze import run
 from myrun.routes.dem import DemError
@@ -37,6 +38,15 @@ def _analyze(**source) -> str | None:
             st.error(f"Could not analyze this route: {exc}")
             return None
     return folder
+
+
+@st.cache_data(ttl=3600, show_spinner="Sun, shade and weather along the route…")
+def _conditions(folder: str, start_iso: str, target_s: float, use_terrain: bool):
+    stored = store.load(folder, cfg)
+    factors = None
+    if use_terrain:
+        factors = terrain.point_factors(stored.points, terrain.load_learned(cfg))["factor"].to_numpy()
+    return route_tools.conditions_for(stored, cfg, datetime.fromisoformat(start_iso), target_s, factors)
 
 
 def _forget_selection() -> None:
@@ -403,21 +413,69 @@ if a.points is not None and len(a.points) and route_km:
     target = plan.parse_duration(target_text)
     if target_text and target is None:
         right.caption("Write the time as h:mm, e.g. 3:15.")
+    began = route_tools._activity_start(meta, acts)
+    if began is None:
+        nxt = date.today() + timedelta(days=(6 - date.today().weekday()) or 7)   # next Sunday
+        began = datetime.combine(nxt, time(9, 0))
+    d1, d2, d3 = st.columns([1, 1, 2])
+    race_day = d1.date_input("Race day", value=began.date(), key=f"mr-plan-day-{a.folder.name}")
+    start_at = d2.time_input("Start", value=began.time().replace(second=0, microsecond=0),
+                             key=f"mr-plan-start-{a.folder.name}", step=300)
+    with_weather = d3.toggle("Sun, shade and weather", value=True, key="mr-plan-weather",
+                             help="Trees from ESA WorldCover, the sun and the terrain's shadow at "
+                                  "the time you pass, the weather from Open-Meteo.")
     marks = plan.parse_marks(marks_text, route_km)
     factors = know["factors"]["factor"].to_numpy() if know["factors"] is not None else None
     use_terrain = factors is not None and bool(pd.notna(factors).any())
     legs = plan.legs(a.points, marks, target, factors if use_terrain else None)
+    if with_weather and target:
+        cond, cinfo = _conditions(a.folder.name, datetime.combine(race_day, start_at).isoformat(),
+                                  float(target), use_terrain)
+        lc = conditions.leg_conditions(a.points, cond, legs)
+        cs = conditions.summary(cond)
+        legs["sun"] = lc["sun_pct"].map(lambda v: f"{v:.0f} %")
+        legs["temp"] = [f"{x:.0f}-{y:.0f} °C" if pd.notna(x) else "" for x, y in
+                        zip(lc["temp_min"], lc["temp_max"])]
+        legs["feels"] = lc["feels_max"].map(lambda v: f"{v:.0f} °C" if pd.notna(v) else "")
+        legs["wind"] = [f"{w:.0f} ({g:.0f}) km/h" if pd.notna(w) else "" for w, g in
+                        zip(lc["wind_max"], lc["gusts_max"])]
+        legs["rain"] = lc["rain_pct"].map(lambda v: f"{v:.0f} %" if pd.notna(v) else "")
+        legs["flag"] = lc["flag"]
+
+        def _w(part, key, unit):
+            v = cs[part][key]
+            return "n/a" if v is None else f"{v:.0f}{unit}"
+        items = [("Under trees", f"{cs['trees_pct']:.0f} %" if cs["trees_pct"] is not None else "n/a"),
+                 ("In sun (clear sky)", f"{cs['sun_pct']:.0f} %"),
+                 (f"Start {cs['start']['time']}", f"{_w('start', 'temp_c', ' °C')} · feels {_w('start', 'feels_c', '')}"),
+                 (f"Finish {cs['finish']['time']}", f"{_w('finish', 'temp_c', ' °C')} · feels {_w('finish', 'feels_c', '')}"),
+                 ("Wind at start", _w("start", "wind_kmh", " km/h")),
+                 ("Cloud at start", _w("start", "cloud_pct", " %"))]
+        if cs["dark_pct"] >= 1:
+            items.append(("In the dark", f"{cs['dark_pct']:.0f} %"))
+        st.markdown(cards.summary_html(items), unsafe_allow_html=True)
+        land = ", ".join(f"{k} {v:.0f} %" for k, v in sorted(cs["land"].items(), key=lambda kv: -kv[1]))
+        st.caption((f"Weather: {cinfo['weather_source']}. " if cinfo.get("weather_source") else "")
+                   + (f"Land: {land}. " if land else "")
+                   + "In sun = sun up, no ridge in the way and no trees overhead, for a clear sky "
+                     "(the cloud cover is beside it). The temperature is set between the lowest and "
+                     "highest point by height. " + conditions.WORLDCOVER_ATTRIBUTION + "; "
+                   + conditions.WEATHER_ATTRIBUTION + ".")
+        for n in cinfo["notes"]:
+            st.caption(f"Note: {n}")
     if "terrain_pct" in legs:
         legs["terrain"] = legs["terrain_pct"].map(lambda v: f"{v:+.0f} %" if abs(v) >= 3 else "")
     shown = ["from", "to", "at_km", "km", "d_plus_m", "d_minus_m", "trail", "terrain",
-             "leg_time", "at_time"]
+             "leg_time", "at_time", "sun", "temp", "feels", "wind", "rain", "flag"]
     shown = [c for c in shown if c in legs]
     st.dataframe(legs[shown], hide_index=True, column_config={
         "from": "From", "to": "To", "at_km": st.column_config.NumberColumn("At km", format="%.1f"),
         "km": st.column_config.NumberColumn("km", format="%.1f"),
         "d_plus_m": st.column_config.NumberColumn("D+ m", format="%.0f"),
         "d_minus_m": st.column_config.NumberColumn("D- m", format="%.0f"),
-        "trail": "Trail type", "terrain": "Terrain (your runs)", "leg_time": "Leg time", "at_time": "Time at arrival"})
+        "trail": "Trail type", "terrain": "Terrain (your runs)", "leg_time": "Leg time", "at_time": "Time at arrival",
+        "sun": "In sun", "temp": "Temperature", "feels": "Feels up to", "wind": "Wind (gusts)",
+        "rain": "Rain chance", "flag": "Watch out"})
     st.caption("The target time is shared out by km-effort (km + D+/100): a leg with a big climb "
                "gets more time than a flat one of the same length"
                + (", and a leg where your runs were slower than the gradient explains gets more "

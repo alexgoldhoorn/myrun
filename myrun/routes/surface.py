@@ -173,6 +173,10 @@ def technicality(tags: dict | None, ttype: str, sgroup: str, grade_pct: float, r
         if mtb is not None:
             score = max(score, t["mtb_scale"].get(str(int(mtb)), 0))
         score = max(score, t["trail_visibility"].get(tags.get("trail_visibility") or "", 0))
+        for key in ("smoothness", "informal", "overgrown"):     # older rule files lack these
+            value = tags.get(key)
+            if value is not None and value == value:
+                score = max(score, (t.get(key) or {}).get(str(value), 0))
     for threshold, bonus in sorted(t["steep_bonus"], reverse=True):
         if abs(grade_pct) >= threshold:
             score += bonus

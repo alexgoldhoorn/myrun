@@ -17,7 +17,8 @@ import pandas as pd
 
 OSM_ATTRIBUTION = "Map data © OpenStreetMap contributors (ODbL)"
 TAGS = ("highway", "surface", "tracktype", "smoothness", "sac_scale", "mtb:scale",
-        "trail_visibility", "width", "incline", "footway", "foot", "access", "name")
+        "trail_visibility", "width", "incline", "footway", "foot", "access", "name",
+        "informal", "overgrown")
 
 
 def default_path(cache_dir: Path) -> Path:
@@ -56,6 +57,6 @@ def load_way_tags(path: Path, way_ids) -> pd.DataFrame:
     if not ids or not Path(path).is_file():
         return pd.DataFrame(columns=list(TAGS)).rename_axis("way_id")
     df = pd.read_parquet(path, filters=[("way_id", "in", ids)])
-    for t in TAGS:
-        df[t] = df[t].astype("object")
+    for t in TAGS:              # a file extracted before a tag was added lacks its column
+        df[t] = df[t].astype("object") if t in df else None
     return df.drop_duplicates("way_id").set_index("way_id")

@@ -508,3 +508,26 @@ def test_analysis_page_trail_notes(with_analysis):
     delete.click()
     at.run()
     assert not at.exception and "loose rocks" not in _text(at)
+
+
+def test_analysis_page_sun_and_weather(with_analysis, monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    from myrun.routes import conditions as C
+    monkeypatch.setattr(C, "land_cover", lambda lat, lon, cache: pd.DataFrame(
+        {"land": "grass", "trees": np.zeros(len(lat))}))
+    monkeypatch.setattr(C, "weather", lambda places, day, **kw: (
+        [pd.DataFrame({"temperature_2m": 28.0, "apparent_temperature": 31.0, "wind_speed_10m": 5.0,
+                       "wind_gusts_10m": 9.0, "cloud_cover": 0.0, "precipitation": 0.0},
+                      index=pd.date_range(pd.Timestamp(day), periods=48, freq="h"))] * 2, "forecast"))
+    at = run_page("views/analysis.py")
+    assert not at.exception
+    next(t for t in at.text_input if t.key.startswith("mr-plan-target-")).set_value("1:00")
+    next(d for d in at.date_input if d.key.startswith("mr-plan-day-")).set_value(pd.Timestamp("2027-07-04").date())
+    next(t for t in at.time_input if t.key.startswith("mr-plan-start-")).set_value(pd.Timestamp("12:00").time())
+    at.run()
+    assert not at.exception
+    legs = at.dataframe[-1].value
+    assert list(legs["sun"]) == ["100 %"] and list(legs["flag"]) == ["hot and exposed"]
+    assert "Weather: forecast" in _text(at)

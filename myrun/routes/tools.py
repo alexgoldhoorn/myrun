@@ -20,7 +20,7 @@ import pandas as pd
 
 from myrun.config import RUN_SPORTS, Config
 from myrun.optional import read_races
-from myrun.routes import plan, similar, store, terrain, trailnotes
+from myrun.routes import conditions, plan, similar, store, terrain, trailnotes
 
 def link(folder: str | None, cfg: Config) -> str:
     """The dashboard's Analysis page (one analysis when `folder` is given); links.dashboard_url
@@ -172,7 +172,61 @@ def knowledge_text(k: dict, cfg: Config) -> list[str]:
     return lines
 
 
-def plan_text(stored, marks: str, target: str, estimate, factors=None) -> list[str]:
+def _activity_start(meta: dict, acts: pd.DataFrame):
+    if not meta.get("activity_id") or acts is None or acts.empty:
+        return None
+    hit = acts[acts["activity_id"].astype(str).str.removeprefix("activity-") == str(meta["activity_id"])]
+    return pd.Timestamp(hit["start"].iloc[0]).to_pydatetime() if len(hit) else None
+
+
+def _deg(v, unit="°C") -> str:
+    return "?" if v is None or pd.isna(v) else f"{v:.0f}{unit}"
+
+
+def conditions_for(stored, cfg: Config, start, target_s, factors=None):
+    """(per-point conditions, info) at `start` with arrivals from the plan model over
+    `target_s`; for a recorded run without a start: its own start and times."""
+    from myrun.routes import dem
+    pts = stored.points
+    if start is None or not target_s:
+        return None, None
+    arr = plan.arrival_s(pts, target_s, factors)
+    try:
+        src = dem.get_source("copernicus", cfg.cache_dir)
+        heights = src.heights if src else None
+    except ValueError:
+        heights = None
+    return conditions.conditions(pts, arr, start, cache_dir=cfg.cache_dir, heights=heights)
+
+
+def conditions_text(cond, info, how: str) -> list[str]:
+    s = conditions.summary(cond)
+    when = pd.Timestamp(info["start"])
+    lines = ["", f"Sun, shade and weather ({how}: start {when:%a %d %b %Y %H:%M}, "
+                 f"finish about {s['finish']['time']}"
+             + (f"; weather: {info['weather_source']}" if info.get("weather_source") else "") + "):"]
+    land = ", ".join(f"{k} {v:.0f} %" for k, v in sorted(s["land"].items(), key=lambda kv: -kv[1]))
+    if s["trees_pct"] is not None:
+        lines.append(f"- Under trees {s['trees_pct']:.0f} % of the route; in direct sun "
+                     f"{s['sun_pct']:.0f} % of the daylight part with a clear sky (terrain shadow "
+                     f"and trees counted)" + (f"; land: {land}" if land else ""))
+    if s["dark_pct"] >= 1:
+        lines.append(f"- In the dark: {s['dark_pct']:.0f} % of the route (sun below the horizon).")
+    for end in ("start", "finish"):
+        w = s[end]
+        if w["temp_c"] is not None:
+            lines.append(f"- {end.capitalize()} {w['time']}: {_deg(w['temp_c'])} (feels "
+                         f"{_deg(w['feels_c'])}), wind {_deg(w['wind_kmh'], ' km/h')}, cloud "
+                         f"{_deg(w['cloud_pct'], ' %')}"
+                         + (f", rain chance {_deg(w['rain_pct'], ' %')}" if w["rain_pct"] is not None else ""))
+    for n in info["notes"]:
+        lines.append(f"- Note: {n}")
+    lines.append(f"- {conditions.WORLDCOVER_ATTRIBUTION}; {conditions.WEATHER_ATTRIBUTION}")
+    return lines
+
+
+def plan_text(stored, marks: str, target: str, estimate, factors=None, start=None,
+              cfg: Config | None = None) -> list[str]:
     s = stored.meta.get("summary") or {}
     if stored.points is None or not len(stored.points):
         return []
@@ -181,7 +235,7 @@ def plan_text(stored, marks: str, target: str, estimate, factors=None) -> list[s
     target_s = plan.parse_duration(target) if target else None
     if target and target_s is None:
         return ["", f"Race plan: could not read the target time {target!r} (write h:mm)."]
-    if not mark_list and target_s is None:
+    if not mark_list and target_s is None and start is None:
         return []
     if target_s is None:
         effort = s.get("effort") or {}
@@ -189,6 +243,14 @@ def plan_text(stored, marks: str, target: str, estimate, factors=None) -> list[s
     use = factors if factors is not None and np.isfinite(factors).any() else None
     legs = plan.legs(stored.points, mark_list, target_s, use)
     how = "km-effort and the terrain your runs know" if use is not None else "km-effort"
+    cond_lines, legc = [], None
+    if start is not None and not target_s:
+        cond_lines = ["", "Sun, shade and weather: give a target time as well (no estimate "
+                          "for this route)."]
+    if start is not None and target_s and cfg is not None:
+        cond, info = conditions_for(stored, cfg, start, target_s, use)
+        cond_lines = conditions_text(cond, info, "planned")
+        legc = conditions.leg_conditions(stored.points, cond, legs)
     lines = ["", "Race plan" + (f" for {plan.clock(target_s)} (time shared by {how})"
                                 if target_s else "") + ":"]
     for _, r in legs.iterrows():
@@ -196,12 +258,20 @@ def plan_text(stored, marks: str, target: str, estimate, factors=None) -> list[s
         trail = f", {r['trail']}" if "trail" in legs and r["trail"] else ""
         if "terrain_pct" in legs and abs(r["terrain_pct"]) >= 3:
             trail += f", terrain {r['terrain_pct']:+.0f} %"
+        if legc is not None:
+            c = legc.loc[_]
+            trail += f", sun {c['sun_pct']:.0f} %"
+            if pd.notna(c["temp_min"]):
+                trail += (f", {c['temp_min']:.0f}-{c['temp_max']:.0f} °C (feels up to "
+                          f"{c['feels_max']:.0f}), wind up to {c['wind_max']:.0f} km/h")
+            if c["flag"]:
+                trail += f", {c['flag'].upper()}"
         lines.append(f"- {r['from']} -> {r['to']} (km {r['at_km']:.1f}): {r['km']:.1f} km, "
                      f"+{r['d_plus_m']:.0f}/-{r['d_minus_m']:.0f} m{trail}{times}")
-    return lines
+    return cond_lines + lines
 
 
-def show_text(cfg: Config, ref: str, marks: str = "", target: str = "") -> str:
+def show_text(cfg: Config, ref: str, marks: str = "", target: str = "", start: str = "") -> str:
     folder = resolve(ref, cfg)
     stored = store.load(folder, cfg)
     meta = stored.meta
@@ -211,7 +281,21 @@ def show_text(cfg: Config, ref: str, marks: str = "", target: str = "") -> str:
     sim, estimate = similar_text(meta, cfg)
     text += sim
     factors = k["factors"]["factor"].to_numpy() if k["factors"] is not None else None
-    text += plan_text(stored, marks, target, estimate, factors)
+    when = conditions.parse_start(start) if start else None
+    text += plan_text(stored, marks, target, estimate, factors, when, cfg)
+    timed = stored.points is not None and "time_s" in stored.points \
+        and stored.points["time_s"].notna().all()
+    began = _activity_start(meta, _activities(cfg)) if when is None and timed else None
+    if began is not None:                # a recorded run: the conditions it had
+        from myrun.routes import dem
+        arr = (stored.points["time_s"] - stored.points["time_s"].iat[0]).to_numpy()
+        src = dem.get_source("copernicus", cfg.cache_dir)
+        cond, info = conditions.conditions(stored.points, arr, began, cache_dir=cfg.cache_dir,
+                                           heights=src.heights if src else None)
+        text += conditions_text(cond, info, "as run")
+    elif when is None and stored.points is not None:
+        text += ["", "Sun, shade and weather: give a start (date and time) for the sun, shade "
+                     "and weather along the route."]
     text += ["", f"On the dashboard (map, interactive profile): {link(folder, cfg)}"]
     return "\n".join(text)
 

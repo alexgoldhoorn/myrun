@@ -363,9 +363,25 @@ Three extras on each analysis:
   English, Spanish, Catalan or Dutch. Notes are kept in `<cache_dir>/routes/_trail/notes.json`:
   they are typed by hand, so include that file in your backups. The learned tables beside it
   can be rebuilt with `learn`.
+- **Sun, shade and weather on race day.** Give a race day and start time (the race plan's
+  date and time on the page, `--start "2027-03-14 09:00"` on the command line). Each point
+  gets its arrival time from the plan, then: trees around it from ESA WorldCover (10 m; a
+  ~50 MB tile per 3°x3°, downloaded once to `<cache_dir>/landcover/`), the sun's height and
+  direction at that moment and whether a ridge blocks it (the DEM is sampled up to 2 km
+  towards the sun), and the weather from Open-Meteo at the route's lowest and highest point,
+  the temperature set between them by height. Up to 15 days ahead that is the forecast, for
+  a past day the ERA5 reanalysis, further ahead the median of the same week over the last
+  five years ("typical", not a forecast). Per leg: share in sun (for a clear sky, with the
+  cloud cover beside it), temperature, feels-like, wind and rain chance, and a "hot and
+  exposed" flag. For a recorded run, `show` gives the conditions it had. Locations are sent
+  to Open-Meteo rounded to 0.01°. Times are the machine's time zone.
+- **Rougher ground from OSM.** Besides surface, `sac_scale`, `mtb:scale` and
+  `trail_visibility`, the technicality score reads `smoothness` (bad to impassable),
+  `informal` (an unofficial path) and `overgrown`; a path with very bad smoothness or worse is
+  technical singletrack. Re-run `osm-tags` to pick up `informal` and `overgrown`.
 
 **In chat (MCP).** `route_list`, `route_show` (report, what your runs and notes know of the
-trail, runs most like it, race plan with `marks`/`target_time`), `route_races` (every race in
+trail, runs most like it, race plan with `marks`/`target_time`/`start`), `route_races` (every race in
 the race log next to its analysis, with pace per km-effort; analyzes a few missing races per
 call) and `route_notes`/`route_note_add`/`route_note_delete` wrap `python -m myrun.routes
 list|show|races|notes|note-add|note-delete`. Races are matched to the longest GPS run on the race day.
@@ -387,7 +403,9 @@ that day and prints both errors. On the author's 19 races it put 17 within 10 % 
 official value (median error 4 %).
 
 Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018,
-provided under COPERNICUS by the European Union and ESA.
+provided under COPERNICUS by the European Union and ESA. Land cover © ESA WorldCover project
+2021 / contains modified Copernicus Sentinel data (2021), CC BY 4.0. Weather data by
+Open-Meteo.com, CC BY 4.0.
 
 ## Notes
 

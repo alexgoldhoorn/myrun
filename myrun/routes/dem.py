@@ -51,35 +51,8 @@ class Copernicus30:
 
     def _path(self, name: str) -> Path | None:
         """The local tile file, downloading it once. None when the tile does not exist (sea)."""
-        path = self.dir / f"{name}.tif"
-        missing = self.dir / f"{name}.missing"
-        if path.is_file():
-            return path
-        if missing.is_file():
-            return None
-        self.dir.mkdir(parents=True, exist_ok=True)
-        url = COPERNICUS_URL.format(name=name)
-        log.info("downloading DEM tile %s", name)
-        tmp = None
-        try:
-            with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response:
-                fd, tmp = tempfile.mkstemp(dir=self.dir, suffix=".part")
-                with os.fdopen(fd, "wb") as out:
-                    while chunk := response.read(1 << 20):
-                        out.write(chunk)
-            os.replace(tmp, path)
-            tmp = None
-        except urllib.error.HTTPError as exc:
-            if exc.code in (403, 404):      # the bucket answers 403 for a key that is not there
-                missing.touch()
-                return None
-            raise DemError(f"DEM tile {name}: HTTP {exc.code}") from exc
-        except OSError as exc:
-            raise DemError(f"DEM tile {name}: {exc}") from exc
-        finally:
-            if tmp is not None and os.path.exists(tmp):
-                os.unlink(tmp)          # a half-downloaded tile must not stay behind
-        return path
+        return cached_download(COPERNICUS_URL.format(name=name), self.dir / f"{name}.tif",
+                               f"DEM tile {name}")
 
     def _tile(self, lat_floor: int, lon_floor: int) -> Path | None:
         name = _tile_name(lat_floor, lon_floor)
@@ -119,6 +92,39 @@ class Copernicus30:
                 raise DemError(f"DEM tile {path.name}: {exc}") from exc
             out[sel] = _bilinear(data, rows - r0, cols - c0)
         return out
+
+
+def cached_download(url: str, path: Path, what: str) -> Path | None:
+    """`path`, downloading `url` there once. None when the server has no such file (a
+    `.missing` marker remembers that); DemError when it cannot be fetched right now. A
+    half-downloaded file never stays behind."""
+    missing = path.with_suffix(".missing")
+    if path.is_file():
+        return path
+    if missing.is_file():
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    log.info("downloading %s", what)
+    tmp = None
+    try:
+        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response:
+            fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".part")
+            with os.fdopen(fd, "wb") as out:
+                while chunk := response.read(1 << 20):
+                    out.write(chunk)
+        os.replace(tmp, path)
+        tmp = None
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 404):      # S3 answers 403 for a key that is not there
+            missing.touch()
+            return None
+        raise DemError(f"{what}: HTTP {exc.code}") from exc
+    except OSError as exc:
+        raise DemError(f"{what}: {exc}") from exc
+    finally:
+        if tmp is not None and os.path.exists(tmp):
+            os.unlink(tmp)
+    return path
 
 
 def _bilinear(grid: np.ndarray, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:

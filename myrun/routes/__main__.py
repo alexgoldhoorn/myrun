@@ -7,7 +7,7 @@ inbox     [--dir DIR] [--json] [--no-surface] [--settle SECONDS]
           analyzes every GPX in the drop folder (default routes.inbox_dir), moving each to
           done/ or failed/; --json prints one JSON object (for a scheduled job)
 list      [--query TEXT]          saved analyses, one line each
-show      REF [--marks "12.5 Aid 1;20 Aid 2"] [--target 3:15]
+show      REF [--marks "12.5 Aid 1;20 Aid 2"] [--target 3:15] [--start "2027-03-14 09:00"]
           one analysis (id, activity id or part of the name): report, runs and races most like
           it with a time range, race plan
 races     [--analyze N] [--budget SECONDS] [--type trail|road]
@@ -127,6 +127,9 @@ def main(argv: list[str] | None = None) -> int:
     sh.add_argument("ref", help="analysis id, activity id or part of the route name")
     sh.add_argument("--marks", default="", help="'km name' marks, separated by ; or new lines")
     sh.add_argument("--target", default="", help="target finish time h:mm")
+    sh.add_argument("--start", default="",
+                    help="race day and start, 'YYYY-MM-DD HH:MM' (or today/tomorrow): sun, "
+                         "shade and weather along the route")
     rc = sub.add_parser("races", help="every race of the race log with its analysis")
     rc.add_argument("--analyze", type=int, default=3, help="analyze up to N races without one")
     rc.add_argument("--budget", type=float, default=90.0, help="start no analysis after N seconds")
@@ -178,7 +181,8 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "list":
                 print(tools.list_text(cfg, args.query))
             elif args.command == "show":
-                print(tools.show_text(cfg, args.ref, args.marks.replace(";", "\n"), args.target))
+                print(tools.show_text(cfg, args.ref, args.marks.replace(";", "\n"), args.target,
+                                      args.start))
             else:
                 print(tools.races_text(cfg, analyze_max=max(0, args.analyze), budget_s=args.budget,
                                        kind=args.type))

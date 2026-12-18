@@ -119,3 +119,18 @@ def legs(points: pd.DataFrame, marks: list[dict], target_s: float | None = None,
         out["leg_time"] = out["leg_s"].map(clock)
         out["at_time"] = out["cum_s"].map(clock)
     return out
+
+
+def arrival_s(points: pd.DataFrame, target_s: float, factors=None) -> np.ndarray:
+    """Seconds from the start at which each point is reached when `target_s` is shared out
+    the way `legs` does it: by km-effort of each step (and the terrain factor, if given)."""
+    dist = points["dist_m"].to_numpy()
+    ele = points["ele"].to_numpy()
+    if len(dist) < 2:
+        return np.zeros(len(dist))
+    w = np.diff(dist) / 1000.0 + np.clip(np.diff(ele), 0, None) / CLIMB_M_PER_KM
+    if factors is not None:
+        f = np.asarray(factors, dtype=float)[:-1]
+        w = w * np.where(np.isfinite(f), f, 1.0)
+    cum = np.concatenate([[0.0], np.cumsum(w)])
+    return cum / cum[-1] * target_s if cum[-1] > 0 else np.zeros(len(dist))

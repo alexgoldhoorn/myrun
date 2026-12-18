@@ -18,6 +18,8 @@ trail_type:
      trail_visibility: [bad, horrible, no]}
   - {class: technical singletrack, highway: [path, footway, bridleway],
      surface: [rock, scree, stone, bare_rock, boulders]}
+  - {class: technical singletrack, highway: [path, footway, bridleway, track],
+     smoothness: [very_bad, horrible, very_horrible, impassable]}
   - {class: paved path, highway: [footway, pedestrian, cycleway, path, bridleway],
      surface: [asphalt, concrete, "concrete:plates", paving_stones, sett, paved, chipseal,
                metal, wood, unhewn_cobblestone, cobblestone]}
@@ -49,6 +51,11 @@ technicality:
   mtb_scale: {"0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 5}
   surface_group: {rocky: 2, gravel: 1}
   trail_visibility: {intermediate: 1, bad: 2, horrible: 3, no: 3}
+  # smoothness is the mappers' word for how rough the ground is (meant for wheels, but rough
+  # for a wheel is rough underfoot too); informal = an unofficial path, overgrown = bushes.
+  smoothness: {bad: 1, very_bad: 2, horrible: 3, very_horrible: 4, impassable: 5}
+  informal: {"yes": 1}
+  overgrown: {"yes": 1, light: 1, medium: 1, heavy: 2}
   trail_type: {technical singletrack: 2, singletrack: 1, steps: 1}
   steep_bonus: [[15, 1], [25, 2]]       # |gradient over 100 m| >= 15 % adds 1, >= 25 % adds 2
 
