@@ -520,7 +520,8 @@ def test_analysis_page_sun_and_weather(with_analysis, monkeypatch):
     monkeypatch.setattr(C, "weather", lambda places, day, **kw: (
         [pd.DataFrame({"temperature_2m": 28.0, "apparent_temperature": 31.0, "wind_speed_10m": 5.0,
                        "wind_gusts_10m": 9.0, "cloud_cover": 0.0, "precipitation": 0.0},
-                      index=pd.date_range(pd.Timestamp(day), periods=48, freq="h"))] * 2, "forecast"))
+                      index=pd.date_range(pd.Timestamp(day), periods=48, freq="h"))] * 2, "forecast",
+        "Europe/Madrid"))
     at = run_page("views/analysis.py")
     assert not at.exception
     next(t for t in at.text_input if t.key.startswith("mr-plan-target-")).set_value("1:00")

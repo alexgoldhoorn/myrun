@@ -56,7 +56,7 @@ FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 HOURLY = ("temperature_2m", "apparent_temperature", "relative_humidity_2m", "precipitation",
           "cloud_cover", "wind_speed_10m", "wind_gusts_10m")
-FORECAST_EXTRA = ("precipitation_probability", "uv_index")
+FORECAST_EXTRA = ("precipitation_probability",)
 TIMEOUT_S = 20
 FORECAST_TTL_S = 3600
 HOT_FEELS_C = 24.0         # a leg in sun at least half the time and feeling this warm: "hot"
@@ -173,21 +173,31 @@ def terrain_blocks_sun(heights, lat, lon, ele, sun_el, sun_az) -> np.ndarray:
     return horizon > sun_el
 
 
-def sun_along(points: pd.DataFrame, when_local: pd.Series, heights=None) -> pd.DataFrame:
-    """Per point at its local time: sun_el, sun_az, blocked (terrain), and day (sun up).
-    `heights` (a DEM's heights function) adds the terrain shadow; without it nothing
-    blocks."""
-    local = pd.to_datetime(when_local).dt.floor("s")
-    # Local times are this machine's time zone (the route's, for a dashboard at home), with
-    # the summer/winter offset of each date.
-    utc = local.map(lambda t: t.to_pydatetime().astimezone().astimezone(timezone.utc)
-                    .replace(tzinfo=None))
+def to_utc(local: pd.Series, tz: str | None = None) -> pd.Series:
+    """Naive local times -> naive UTC, in time zone `tz` (an IANA name, e.g. the route's from
+    Open-Meteo) or, without one, this machine's; each date with its own summer/winter
+    offset (the repeated autumn hour is taken as summer time)."""
+    local = pd.to_datetime(local).dt.floor("s")
+    if tz:
+        aware = local.dt.tz_localize(tz, ambiguous=np.ones(len(local), dtype=bool),
+                                     nonexistent="shift_forward")
+        return aware.dt.tz_convert("UTC").dt.tz_localize(None)
+    return local.map(lambda t: t.to_pydatetime().astimezone().astimezone(timezone.utc)
+                     .replace(tzinfo=None))
+
+
+def sun_along(points: pd.DataFrame, when_local: pd.Series, heights=None,
+              tz: str | None = None) -> pd.DataFrame:
+    """Per point at its local time (time zone `tz`, else this machine's): sun_el, sun_az,
+    blocked (terrain), and day (sun up). `heights` (a DEM's heights function) adds the
+    terrain shadow; without it nothing blocks."""
+    utc = to_utc(when_local, tz)
     el, az = sun_position(utc.to_numpy(), points["lat"].to_numpy(), points["lon"].to_numpy())
     blocked = np.zeros(len(points), dtype=bool)
     day = el > 0
     if heights is not None and day.any():
         step = float(np.median(np.diff(points["dist_m"]))) if len(points) > 1 else 10.0
-        every = max(1, int(round(SUN_STEP_M / step)))
+        every = max(1, int(round(SUN_STEP_M / max(step, 1.0))))
         idx = np.flatnonzero(day)[::every]
         sub = points.iloc[idx]
         b = terrain_blocks_sun(heights, sub["lat"], sub["lon"], sub["ele"], el[idx], az[idx])
@@ -225,7 +235,7 @@ def _get_json(url: str, cache: Path | None, ttl_s: float | None) -> dict:
 
 
 def _query(base: str, places: list[tuple[float, float, float]], start: date, end: date,
-           variables, cache: Path | None, ttl_s: float | None) -> list[pd.DataFrame]:
+           variables, cache: Path | None, ttl_s: float | None) -> tuple[list[pd.DataFrame], str | None]:
     params = {
         "latitude": ",".join(f"{p[0]:.2f}" for p in places),
         "longitude": ",".join(f"{p[1]:.2f}" for p in places),
@@ -238,44 +248,58 @@ def _query(base: str, places: list[tuple[float, float, float]], start: date, end
     replies = data if isinstance(data, list) else [data]
     if len(replies) != len(places) or any("hourly" not in r for r in replies):
         raise WeatherError(f"Open-Meteo: unexpected answer ({str(data)[:160]})")
-    return [pd.DataFrame(r["hourly"]).assign(time=lambda d: pd.to_datetime(d["time"]))
-            .set_index("time") for r in replies]
+    frames = []
+    for r in replies:
+        f = pd.DataFrame(r["hourly"]).assign(time=lambda d: pd.to_datetime(d["time"])).set_index("time")
+        frames.append(f[~f.index.duplicated()])          # the repeated autumn hour
+    return frames, replies[0].get("timezone")
 
 
 def weather(places: list[tuple[float, float, float]], day: date, *, cache: Path | None = None,
-            today: date | None = None, days: int = 1) -> tuple[list[pd.DataFrame], str]:
-    """Hourly weather (local time) at each (lat, lon, elevation) for `day` (and the next
-    `days`-1): one DataFrame per place, and where it came from ("forecast", "reanalysis",
-    "typical: median of <years>")."""
+            today: date | None = None, days: int = 1) -> tuple[list[pd.DataFrame], str, str | None]:
+    """Hourly weather (local time of the place) at each (lat, lon, elevation) for `day`
+    (and the next `days`-1): one DataFrame per place, where it came from ("forecast",
+    "reanalysis (ERA5)", "typical: ..."), and the place's time zone (IANA name)."""
     today = today or date.today()
     end = day + timedelta(days=days - 1)
-    if end <= today - timedelta(days=ARCHIVE_LAG_DAYS):
-        return _query(ARCHIVE_URL, places, day, end, HOURLY, cache, None), "reanalysis (ERA5)"
-    if day >= today - timedelta(days=ARCHIVE_LAG_DAYS) and end <= today + timedelta(days=FORECAST_DAYS):
-        return (_query(FORECAST_URL, places, day, end, HOURLY + FORECAST_EXTRA, cache,
-                       FORECAST_TTL_S), "forecast")
-    # Too far ahead: the same days of the last years, median per hour of the day.
-    years = [day.year - k for k in range(1, TYPICAL_YEARS + 1)]
-    per_place: list[list[pd.DataFrame]] = [[] for _ in places]
-    for y in years:
+    last_archive = today - timedelta(days=ARCHIVE_LAG_DAYS)
+    if day <= last_archive:             # a past day (hours after the archive's end stay empty)
+        frames, tz = _query(ARCHIVE_URL, places, day, min(end, last_archive), HOURLY, cache, None)
+        return frames, "reanalysis (ERA5)", tz
+    if end <= today + timedelta(days=FORECAST_DAYS):
+        frames, tz = _query(FORECAST_URL, places, day, end, HOURLY + FORECAST_EXTRA, cache,
+                            FORECAST_TTL_S)
+        return frames, "forecast", tz
+    # Too far ahead: the same week in the last years the archive has in full, median per
+    # hour of each day of the route (each day pooled over its own +-3 days).
+    def shifted(y):
         try:
-            d0 = day.replace(year=y)
+            return day.replace(year=y)
         except ValueError:                      # 29 February
-            d0 = day.replace(year=y, day=28)
-        frames = _query(ARCHIVE_URL, places, d0 - timedelta(days=3), d0 + timedelta(days=3 + days - 1),
-                        HOURLY, cache, None)
+            return day.replace(year=y, day=28)
+    years, y = [], day.year
+    while len(years) < TYPICAL_YEARS and y > day.year - 50:
+        y -= 1
+        if shifted(y) + timedelta(days=days - 1 + 3) <= last_archive:
+            years.append(y)
+    per_place: list[list[pd.DataFrame]] = [[] for _ in places]
+    tz = None
+    for y in years:
+        d0 = shifted(y)
+        frames, tz = _query(ARCHIVE_URL, places, d0 - timedelta(days=3),
+                            d0 + timedelta(days=3 + days - 1), HOURLY, cache, None)
         for i, f in enumerate(frames):
-            f = f.copy()
-            f["offset"] = np.clip((f.index.normalize() - pd.Timestamp(d0)).days, 0, days - 1)
-            f["hour"] = f.index.hour
-            per_place[i].append(f)
+            diff = np.asarray((f.index.normalize() - pd.Timestamp(d0)).days)
+            for k in range(days):
+                part = f[np.abs(diff - k) <= 3].copy()
+                part["offset"], part["hour"] = k, part.index.hour
+                per_place[i].append(part)
     out = []
     for frames in per_place:
-        allf = pd.concat(frames)
-        med = allf.groupby(["offset", "hour"]).median(numeric_only=True)
+        med = pd.concat(frames).groupby(["offset", "hour"]).median(numeric_only=True)
         med.index = [pd.Timestamp(day) + pd.Timedelta(days=int(o), hours=int(h)) for o, h in med.index]
         out.append(med.rename_axis("time"))
-    return out, f"typical: median of the same week in {years[-1]}-{years[0]}"
+    return out, f"typical: median of the same week in {years[-1]}-{years[0]}", tz
 
 
 # ---- along the route ------------------------------------------------------------------------
@@ -287,6 +311,8 @@ def conditions(points: pd.DataFrame, arrival_s: np.ndarray, start: datetime, *, 
     feels_c, wind_kmh, gusts_kmh, cloud_pct, rain_mm, rain_pct. Plus info: notes and the
     weather source. Each part that fails (a tile, the network) leaves a note and NaNs."""
     notes: list[str] = []
+    if start.tzinfo is not None:            # local wall-clock time is what is meant
+        start = start.replace(tzinfo=None)
     info: dict = {"start": start.isoformat(timespec="minutes"), "notes": notes}
     when = pd.Series(pd.Timestamp(start) + pd.to_timedelta(np.asarray(arrival_s, float), unit="s"),
                      index=points.index)
@@ -297,14 +323,6 @@ def conditions(points: pd.DataFrame, arrival_s: np.ndarray, start: datetime, *, 
     except (DemError, OSError) as exc:
         notes.append(f"land cover unavailable ({exc}); tree shade left out")
         out["land"], out["trees"] = "unknown", np.nan
-    try:
-        sun = sun_along(points, when, heights)
-    except (DemError, OSError) as exc:
-        notes.append(f"terrain shadow unavailable ({exc})")
-        sun = sun_along(points, when, None)
-    out = out.join(sun)
-    shaded_by_trees = out["trees"].fillna(0).to_numpy() >= TREE_SHADE
-    out["in_sun"] = out["day"] & ~out["blocked"] & ~shaded_by_trees
     for col in ("temp_c", "feels_c", "wind_kmh", "gusts_kmh", "cloud_pct", "rain_mm", "rain_pct"):
         out[col] = np.nan
     if fetch_weather:
@@ -312,18 +330,31 @@ def conditions(points: pd.DataFrame, arrival_s: np.ndarray, start: datetime, *, 
             _add_weather(points, out, start, cache_dir, info, today)
         except WeatherError as exc:
             notes.append(f"weather unavailable: {exc}")
+    tz = info.get("timezone")
+    if not tz:
+        notes.append("times taken in this machine's time zone (the route's was not known)")
+    try:
+        sun = sun_along(points, when, heights, tz)
+    except (DemError, OSError) as exc:
+        notes.append(f"terrain shadow unavailable ({exc})")
+        sun = sun_along(points, when, None, tz)
+    out = out.join(sun)
+    shaded_by_trees = out["trees"].fillna(0).to_numpy() >= TREE_SHADE
+    out["in_sun"] = out["day"] & ~out["blocked"] & ~shaded_by_trees
     return out, info
 
 
 def _add_weather(points, out, start, cache_dir, info, today):
-    ele = points["ele"].to_numpy()
+    ele = points["ele"].to_numpy(dtype=float)
+    if not np.isfinite(ele).any():
+        raise WeatherError("the route has no heights")
     lo, hi = int(np.nanargmin(ele)), int(np.nanargmax(ele))
     places = [(points["lat"].iat[i], points["lon"].iat[i], float(ele[i])) for i in (lo, hi)]
     last = out["time"].max()
     days = (last.normalize() - pd.Timestamp(start.date())).days + 1
-    frames, source = weather(places, start.date(), cache=Path(cache_dir) / "weather",
-                             today=today, days=max(1, days))
-    info["weather_source"] = source
+    frames, source, tz = weather(places, start.date(), cache=Path(cache_dir) / "weather",
+                                 today=today, days=max(1, days))
+    info["weather_source"], info["timezone"] = source, tz
     hour = out["time"].dt.floor("h")
     e_lo, e_hi = places[0][2], places[1][2]
     share = np.clip((ele - e_lo) / (e_hi - e_lo), 0, 1) if e_hi > e_lo else np.zeros(len(ele))
@@ -352,7 +383,7 @@ def leg_conditions(points: pd.DataFrame, cond: pd.DataFrame, legs: pd.DataFrame)
         for col, fn, name in (("temp_c", "min", "temp_min"), ("temp_c", "max", "temp_max"),
                               ("feels_c", "max", "feels_max"), ("wind_kmh", "max", "wind_max"),
                               ("gusts_kmh", "max", "gusts_max"), ("cloud_pct", "mean", "cloud_pct"),
-                              ("rain_pct", "max", "rain_pct"), ("rain_mm", "sum", "rain_mm")):
+                              ("rain_pct", "max", "rain_pct"), ("rain_mm", "max", "rain_mm_h")):
             v = c[col]
             row[name] = float(getattr(v, fn)()) if v.notna().any() else np.nan
         clear = not (row["cloud_pct"] >= 70)

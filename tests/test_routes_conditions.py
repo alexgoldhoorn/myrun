@@ -50,7 +50,7 @@ def _fake_weather(monkeypatch, calls):
         calls.append(url)
         hours = pd.date_range("2027-01-01", periods=24 * 40, freq="h").strftime("%Y-%m-%dT%H:%M")
         def place(t):
-            return {"hourly": {"time": list(hours), "temperature_2m": [t] * len(hours),
+            return {"timezone": "Europe/Madrid", "hourly": {"time": list(hours), "temperature_2m": [t] * len(hours),
                                "apparent_temperature": [t + 5] * len(hours),
                                "wind_speed_10m": [10.0] * len(hours), "wind_gusts_10m": [20.0] * len(hours),
                                "cloud_cover": [0.0] * len(hours), "precipitation": [0.0] * len(hours),
@@ -66,10 +66,17 @@ def test_weather_source_by_date(monkeypatch):
     places = [(41.5, 2.0, 100.0), (41.6, 2.1, 600.0)]
     today = date(2027, 1, 10)
     assert C.weather(places, date(2027, 1, 12), today=today)[1] == "forecast"
+    assert "api.open-meteo.com/v1/forecast" in calls[-1]
     assert C.weather(places, date(2027, 1, 1), today=today)[1] == "reanalysis (ERA5)"
-    frames, source = C.weather(places, date(2027, 3, 1), today=today)
-    assert source.startswith("typical") and len(calls) == 2 + 5
-    assert "forecast" in calls[0] and "archive" in calls[1]
+    frames, source, tz = C.weather(places, date(2027, 3, 1), today=today)
+    assert source.startswith("typical") and len(calls) == 2 + 5 and tz == "Europe/Madrid"
+    assert source.endswith("2022-2026")
+    # A race over a year ahead: only years the archive has in full (not 2027-03, after today).
+    calls.clear()
+    _, source, _ = C.weather(places, date(2028, 3, 10), today=today)
+    assert source.endswith("2022-2026")
+    assert all("start_date=2027" not in c for c in calls)
+    assert all("archive" in c for c in calls)
     assert "latitude=41.50%2C41.60" in calls[0] and "elevation=100%2C600" in calls[0]
 
 
@@ -99,6 +106,24 @@ def test_conditions_along_a_route(monkeypatch, tmp_path):
     monkeypatch.setattr(C, "_get_json", lambda *a: (_ for _ in ()).throw(C.WeatherError("offline")))
     cond, info = C.conditions(points, arr, datetime(2027, 1, 12, 12, 0), cache_dir=tmp_path)
     assert "weather unavailable: offline" in info["notes"][0] and cond["temp_c"].isna().all()
+    assert any("machine's time zone" in n for n in info["notes"])
+    # No heights at all: a note, not a crash.
+    cond, info = C.conditions(points.assign(ele=np.nan), arr, datetime(2027, 1, 12, 12, 0),
+                              cache_dir=tmp_path)
+    assert any("no heights" in n for n in info["notes"])
+
+
+def test_sun_uses_the_routes_time_zone():
+    local = pd.Series(pd.to_datetime(["2026-12-21 08:00"]))
+    # Tenerife is an hour behind Madrid: at 08:00 Canary time the sun is up there.
+    utc = C.to_utc(local, "Atlantic/Canary")
+    assert utc.iloc[0] == pd.Timestamp("2026-12-21 08:00")
+    el, _ = C.sun_position(utc.to_numpy(), 28.3, -16.5)
+    assert el[0] < 1                       # sunrise is ~08:00 there in December
+    utc = C.to_utc(pd.Series(pd.to_datetime(["2026-07-01 10:00"])), "Europe/Madrid")
+    assert utc.iloc[0] == pd.Timestamp("2026-07-01 08:00")     # summer time
+    # The repeated autumn hour and the skipped spring hour do not raise.
+    C.to_utc(pd.Series(pd.to_datetime(["2026-10-25 02:30", "2026-03-29 02:30"])), "Europe/Madrid")
 
 
 def test_parse_start():

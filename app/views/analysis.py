@@ -41,7 +41,7 @@ def _analyze(**source) -> str | None:
 
 
 @st.cache_data(ttl=3600, show_spinner="Sun, shade and weather along the route…")
-def _conditions(folder: str, start_iso: str, target_s: float, use_terrain: bool):
+def _conditions(folder: str, start_iso: str, target_s: float, use_terrain: bool, analyzed: str):
     stored = store.load(folder, cfg)
     factors = None
     if use_terrain:
@@ -430,7 +430,9 @@ if a.points is not None and len(a.points) and route_km:
     legs = plan.legs(a.points, marks, target, factors if use_terrain else None)
     if with_weather and target:
         cond, cinfo = _conditions(a.folder.name, datetime.combine(race_day, start_at).isoformat(),
-                                  float(target), use_terrain)
+                                  float(target), use_terrain, meta.get("created", ""))
+        if [n for n in cinfo["notes"] if "unavailable" in n]:
+            _conditions.clear()          # a network failure must not stick for the hour
         lc = conditions.leg_conditions(a.points, cond, legs)
         cs = conditions.summary(cond)
         legs["sun"] = lc["sun_pct"].map(lambda v: f"{v:.0f} %")
@@ -439,7 +441,8 @@ if a.points is not None and len(a.points) and route_km:
         legs["feels"] = lc["feels_max"].map(lambda v: f"{v:.0f} °C" if pd.notna(v) else "")
         legs["wind"] = [f"{w:.0f} ({g:.0f}) km/h" if pd.notna(w) else "" for w, g in
                         zip(lc["wind_max"], lc["gusts_max"])]
-        legs["rain"] = lc["rain_pct"].map(lambda v: f"{v:.0f} %" if pd.notna(v) else "")
+        legs["rain"] = [f"{c:.0f} %" if pd.notna(c) else (f"{mm:.1f} mm/h" if pd.notna(mm) else "")
+                        for c, mm in zip(lc["rain_pct"], lc["rain_mm_h"])]
         legs["flag"] = lc["flag"]
 
         def _w(part, key, unit):
@@ -475,7 +478,7 @@ if a.points is not None and len(a.points) and route_km:
         "d_minus_m": st.column_config.NumberColumn("D- m", format="%.0f"),
         "trail": "Trail type", "terrain": "Terrain (your runs)", "leg_time": "Leg time", "at_time": "Time at arrival",
         "sun": "In sun", "temp": "Temperature", "feels": "Feels up to", "wind": "Wind (gusts)",
-        "rain": "Rain chance", "flag": "Watch out"})
+        "rain": "Rain (chance or mm/h)", "flag": "Watch out"})
     st.caption("The target time is shared out by km-effort (km + D+/100): a leg with a big climb "
                "gets more time than a flat one of the same length"
                + (", and a leg where your runs were slower than the gradient explains gets more "

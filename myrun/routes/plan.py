@@ -128,7 +128,7 @@ def arrival_s(points: pd.DataFrame, target_s: float, factors=None) -> np.ndarray
     ele = points["ele"].to_numpy()
     if len(dist) < 2:
         return np.zeros(len(dist))
-    w = np.diff(dist) / 1000.0 + np.clip(np.diff(ele), 0, None) / CLIMB_M_PER_KM
+    w = np.diff(dist) / 1000.0 + np.clip(np.nan_to_num(np.diff(ele)), 0, None) / CLIMB_M_PER_KM
     if factors is not None:
         f = np.asarray(factors, dtype=float)[:-1]
         w = w * np.where(np.isfinite(f), f, 1.0)

@@ -18,7 +18,7 @@ trail_type:
      trail_visibility: [bad, horrible, no]}
   - {class: technical singletrack, highway: [path, footway, bridleway],
      surface: [rock, scree, stone, bare_rock, boulders]}
-  - {class: technical singletrack, highway: [path, footway, bridleway, track],
+  - {class: technical singletrack, highway: [path, footway, bridleway],
      smoothness: [very_bad, horrible, very_horrible, impassable]}
   - {class: paved path, highway: [footway, pedestrian, cycleway, path, bridleway],
      surface: [asphalt, concrete, "concrete:plates", paving_stones, sett, paved, chipseal,
