@@ -1,0 +1,28 @@
+# The test suite on a clean machine: catches what the local pre-commit hook cannot
+# (a dependency missing from uv.lock, a path that only exists on one computer).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Dependencies
+        run: uv sync --frozen
+
+      - name: Tests
+        run: uv run --frozen pytest -q
