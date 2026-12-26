@@ -8,6 +8,9 @@ set     RACE field=value ...  [--if-empty] [--source NAME]   (field= clears a fi
 delete  RACE
 fill    [RACE]                the watch's time, distance, climb and links, for one race or all
 sync    [--json]              planned races from the plan + fill + what is still open
+pending [--days N] [--race RACE] [--json]
+                              races run in the last N days (default 30) whose result is
+                              incomplete; changes nothing. --race: that one race, whenever
 attach  RACE FILE             a diploma (PDF or image), copied into the diplomas folder
 import  FILE --columns YAML [--date-format FMT]
                               races from a CSV; YAML maps field: header. Repeatable.
@@ -64,6 +67,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("delete").add_argument("race")
     sub.add_parser("fill").add_argument("race", nargs="?")
     sub.add_parser("sync").add_argument("--json", action="store_true")
+    p = sub.add_parser("pending")
+    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--race")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("attach")
     p.add_argument("race")
     p.add_argument("file")
@@ -120,6 +127,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "sync":
             result = tools.sync(cfg)
             print(json.dumps(result) if args.json else tools.sync_text(result))
+        elif args.command == "pending":
+            only = store.find(cfg, args.race)["id"] if args.race else None
+            rows = tools.pending(cfg, days=args.days, only=only)
+            if args.json:
+                print(json.dumps(rows))
+            else:
+                print(tools.sync_text({"planned": [], "filled": [], "overdue": [], "pending": rows}))
         elif args.command == "attach":
             race = store.find(cfg, args.race)
             name = store.attach_diploma(cfg, race["id"], path=Path(args.file), source=args.source,

@@ -293,6 +293,9 @@ def test_command_line(log, tmp_path, monkeypatch, capsys):
     assert main(["set", "city", "official_time_s=nonsense"]) == 1
     assert main(["sync", "--json"]) == 0
     capsys.readouterr()
+    assert main(["pending", "--race", "city", "--json"]) == 0
+    assert '"missing": ["total_all", "diploma"]' in capsys.readouterr().out
+    capsys.readouterr()
     assert main(["export"]) == 0
     assert "City 10K" in capsys.readouterr().out
     assert main(["delete", "city"]) == 0 and main(["show", "city"]) == 1

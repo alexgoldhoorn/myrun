@@ -196,13 +196,17 @@ def bests_text(cfg: Config) -> str:
     return "\n".join(lines) if len(lines) > 1 else "No road races with an official time yet."
 
 
-def pending(cfg: Config, days: int = 30) -> list[dict]:
+def pending(cfg: Config, days: int = 30, only: int | None = None) -> list[dict]:
     """Races run in the last `days` days whose result is incomplete: what a job that looks
-    for results (in mail, on a results site) should work on."""
+    for results (in mail, on a results site) should work on. With `only` (a race id), that
+    race alone, however long ago it was."""
     races = store.table(cfg)
     today = today_ts()
-    recent = races[(races["status"] == "done") & (races["date"] <= today)
-                   & (races["date"] >= today - pd.Timedelta(days=days))]
+    recent = races[(races["status"] == "done") & (races["date"] <= today)]
+    if only is not None:
+        recent = recent[recent["id"] == only]
+    else:
+        recent = recent[recent["date"] >= today - pd.Timedelta(days=days)]
     out = []
     for race in recent.to_dict("records"):
         missing = [f for f in RESULT_FIELDS if store.is_empty(race.get(f))]
@@ -213,6 +217,8 @@ def pending(cfg: Config, days: int = 30) -> list[dict]:
                         "distance_km": None if store.is_empty(race["distance_km"]) else race["distance_km"],
                         "watch_time_s": None if store.is_empty(race["watch_time_s"]) else race["watch_time_s"],
                         "start_time": None if store.is_empty(race.get("start_time")) else race["start_time"],
+                        "official_time_s": None if store.is_empty(race["official_time_s"])
+                        else race["official_time_s"],
                         "missing": missing})
     return out
 
