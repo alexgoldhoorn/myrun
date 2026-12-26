@@ -2,7 +2,7 @@
 
 One row per race, planned or run. Values you typed are never replaced by an automatic
 fill: `update(..., only_empty=True)` writes only fields that are still empty, and every
-field remembers where its value came from (`sources`: manual, watch, mail, plan, import).
+field remembers where its value came from (`sources`: manual, watch, mail, web, plan, import).
 
 The database uses SQLite's rollback journal, not WAL: every commit then changes the
 file's modification time, which is what the dashboard's cache watches.

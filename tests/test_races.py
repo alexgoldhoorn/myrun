@@ -346,10 +346,14 @@ def test_page_shows_and_edits_a_race(tmp_path, monkeypatch):
     race_id = store.add(cfg, {"name": "Test 10K", "date": day, "distance_km": 10, "type": "road",
                               "official_time_s": "44:42", "rank_all": 94, "total_all": 628})
     match.fill(cfg, race_id)
+    store.update(cfg, race_id, {"category": "M40"}, source="web")
+    store.update(cfg, race_id, {"start_time": "10:00"}, source="mail")
     store.add(cfg, {"name": "Spring Half", "date": date.today() + timedelta(days=12)})
     at = _run()
     assert not at.exception
     text = "\n".join(str(m.value) for m in at.markdown)
+    assert "Read from the results site, worth a check: category." in text
+    assert "Read from mail, worth a check: start." in text
     assert "Official time" in text and "44:42" in text and "94 / 628" in text
     assert "Spring Half" in text and "Best 10 km" in text
     form_input = next(i for i in at.text_input if i.label == "Rank")

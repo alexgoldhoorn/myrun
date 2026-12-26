@@ -241,10 +241,11 @@ if diploma is not None:
 elif not store.is_empty(race.get("diploma")):
     st.caption(f"Diploma file not found in the diplomas folder: {race['diploma']}")
 
-from_mail = [store.FIELDS[f][1].lower() for f in store.FIELDS if race["sources"].get(f) == "mail"]
-if from_mail:
-    st.markdown(cards.note_html("Read from mail, worth a check: " + ", ".join(from_mail) + "."),
-                unsafe_allow_html=True)
+for source, where in (("mail", "mail"), ("web", "the results site")):
+    read = [store.FIELDS[f][1].lower() for f in store.FIELDS if race["sources"].get(f) == source]
+    if read:
+        st.markdown(cards.note_html(f"Read from {where}, worth a check: " + ", ".join(read) + "."),
+                    unsafe_allow_html=True)
 if race["status"] == "done":
     missing = [store.FIELDS[f][1].lower() for f in race_tools.RESULT_FIELDS if store.is_empty(race.get(f))]
     if missing:
