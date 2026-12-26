@@ -245,7 +245,7 @@ with tabs[5]:
             st.dataframe(shown, hide_index=True, column_config=config)
 
     if race_state.status == "off":
-        st.caption("Needs the race log file.")
+        st.caption("Needs the race log (`races.dir`, or a race log file).")
 
 with tabs[6]:
     # ---- wellness -------------------------------------------------------------

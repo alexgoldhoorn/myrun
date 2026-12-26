@@ -58,14 +58,16 @@ class Config:
     surface_rules: Path | None = None                   # None = the packaged surface_rules.yaml
     route_inbox: Path | None = None                     # drop folder for GPX files (None = none)
     route_inbox_label: str | None = None                # how the dashboard names that folder
+    races_dir: Path | None = None                       # races.dir: the race log (None = off)
 
 
 _TOP = {"strava_db", "cache_dir", "inputs", "race_log_columns", "race_log_date_format", "wellness_columns", "links",
-        "hr", "thresholds", "devices", "routes"}
+        "hr", "thresholds", "devices", "routes", "races"}
 _INPUTS = {"wellness_parquet", "plan_csv", "race_log_csv", "garmin_activities"}
 _OLD_INPUTS = {"garmin_activities_parquet": "garmin_activities"}   # still accepted
 _LINKS = {"statistics_for_strava_url", "dashboard_url"}
 _ROUTES = {"valhalla_url", "osm_way_tags", "surface_rules", "inbox_dir", "inbox_label"}
+_RACES = {"dir"}
 _HR = {"max_hr", "zone_upper_bounds", "easy_band", "sensors", "sensors_worn"}
 _THRESHOLDS = {"mixed_hilliness_m_per_km", "efficiency_max_hilliness_m_per_km",
                "grade_class_m_per_km", "load_bands", "stale_hours", "garmin_join_tolerance_s"}
@@ -150,6 +152,7 @@ def load_config(path: str | Path | None = None) -> Config:
     inputs = _section(raw, "inputs", _INPUTS | set(_OLD_INPUTS), source)
     links = _section(raw, "links", _LINKS, source)
     routes = _section(raw, "routes", _ROUTES, source)
+    races = _section(raw, "races", _RACES, source)
     hr = _section(raw, "hr", _HR, source)
     thresholds = _section(raw, "thresholds", _THRESHOLDS, source)
 
@@ -212,4 +215,6 @@ def load_config(path: str | Path | None = None) -> Config:
         kwargs["route_inbox"] = _path(routes["inbox_dir"])
     if routes.get("inbox_label"):
         kwargs["route_inbox_label"] = str(routes["inbox_label"])
+    if races.get("dir"):
+        kwargs["races_dir"] = _path(races["dir"])
     return Config(**kwargs)

@@ -11,7 +11,8 @@ pages = [st.Page("views/dashboard.py", title="Dashboard", default=True),
          st.Page("views/trends.py", title="Trends", url_path="Trends"),
          st.Page("views/activity.py", title="Activity", url_path="Activity"),
          st.Page("views/explore.py", title="Explore", url_path="Explore"),
-         st.Page("views/analysis.py", title="Analysis", url_path="Analysis")]
+         st.Page("views/analysis.py", title="Analysis", url_path="Analysis"),
+         st.Page("views/races.py", title="Races", url_path="Races")]
 page = st.navigation(pages, position="top")
 st.set_page_config(page_title=f"myrun · {page.title}", layout="wide",
                    initial_sidebar_state="collapsed")

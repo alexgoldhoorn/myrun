@@ -13,7 +13,7 @@ from tests.fixture import (RACE_COLUMNS, build_fixture, write_garmin_csv, write_
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = ["views/dashboard.py", "views/trends.py", "views/activity.py", "views/explore.py",
-         "views/analysis.py"]
+         "views/analysis.py", "views/races.py"]
 
 
 def write_config(tmp_path, db, **inputs) -> Path:
@@ -326,7 +326,7 @@ def test_entrypoint_routes_to_the_dashboard(baseline):
     assert "Dashboard" in [t.value for t in at.title]
     # AppTest exposes no page_link element; each renders as an unknown element in the phone nav row
     nav = next(e for e in at.main if getattr(e, "key", None) == "mr-phone-nav")
-    assert len(nav.children) == 5
+    assert len(nav.children) == 6
 
 
 def test_activity_picker_names_the_session_and_the_date(baseline):

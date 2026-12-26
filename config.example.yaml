@@ -19,6 +19,11 @@ inputs:                               # each is optional; leave out what you do 
                                       #   stride_length_m, garmin_cadence_spm, power_w,
                                       #   aerobic_te, anaerobic_te, garmin_load, vo2max
 
+races:                                # the race log myrun keeps itself (Races page,
+  # dir: ~/myrun-races                #   python -m myrun.races): races.db and diplomas/ in this
+                                      #   folder. Must be writable. When set, race_log_csv and
+                                      #   the two race_log_* keys below are not used.
+
 race_log_columns:                     # field: header in your CSV. name and date are required.
   name: name
   date: date

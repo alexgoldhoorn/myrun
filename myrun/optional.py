@@ -162,14 +162,40 @@ def read_plan(cfg: Config, today=None):
     return df, InputState(name, "ok")
 
 
+# What the race log (`races.dir`) hands to the rest of the library: the same fields a mapped
+# CSV gives, so nothing downstream needs to know which of the two is in use.
+_LOG_FIELDS = ["name", "date", "place", "type", "distance_km", "elevation_m", "official_time_s",
+               "rank_pct", "garmin_url", "strava_url"]
+
+
+def _races_from_log(cfg: Config):
+    """The races already run, from the race log. Planned races and races not started are
+    left out: everything that reads this wants results."""
+    from myrun.races import store
+
+    name = "race_log"
+    try:
+        races = store.table(cfg)
+    except Exception as exc:
+        return _error(name, f"cannot read the race log: {exc}")
+    races = races[races["status"].isin(["done", "dnf"]) & races["date"].notna()
+                  & (races["date"] <= pd.Timestamp.now().normalize())].copy()
+    for column in ("name", "place", "type", "garmin_url", "strava_url"):
+        races[column] = none_if_missing(races[column].astype("string").str.strip())
+    return races[_LOG_FIELDS].sort_values("date").reset_index(drop=True), InputState(name, "ok")
+
+
 def read_races(cfg: Config):
-    """The race log from a CSV whose headers you map in `race_log_columns`.
+    """The races you ran: from the race log when `races.dir` is set (see myrun.races), else
+    from a CSV whose headers you map in `race_log_columns`.
 
     The result uses the field names (the keys of the mapping), not your headers. `name`
     and `date` are required; dates are parsed with `race_log_date_format`, and rows that do
     not parse are dropped. `rank_pct` may carry a trailing %, `official_time` is H:MM:SS
     and becomes `official_time_s` (seconds)."""
     name, path = "race_log", cfg.race_log_csv
+    if cfg.races_dir is not None:
+        return _races_from_log(cfg)
     if path is None:
         return _off(name)
     if not path.is_file():

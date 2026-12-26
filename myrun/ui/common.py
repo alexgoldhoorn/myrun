@@ -52,7 +52,8 @@ def _today() -> pd.Timestamp:
 
 def _key(cfg: Config) -> tuple:
     """Everything a result depends on besides its arguments: config, input files, the day."""
-    inputs = (cfg.plan_csv, cfg.race_log_csv, cfg.garmin_activities, cfg.wellness_parquet)
+    inputs = (cfg.plan_csv, cfg.race_log_csv, cfg.garmin_activities, cfg.wellness_parquet,
+              cfg.races_dir / "races.db" if cfg.races_dir else None)
     return (repr(cfg), db_mtime(cfg.strava_db).timestamp(), tuple(_mtime(p) for p in inputs),
             _today().toordinal())
 

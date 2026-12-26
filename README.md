@@ -24,6 +24,9 @@ Strava or Garmin, so it needs no API keys and runs entirely on your own machine.
 - **Analysis**: the route of a run or of any GPX file (a race, a planned loop): profile
   coloured by gradient, climbs and descents, trail type and surface on a map, sections,
   downloads. See [Route analyzer](#route-analyzer).
+- **Races**: your race log. Every race run or planned, with official time, ranks, the
+  watch's own numbers, links and the diploma; add and edit them on the page.
+  See [Race log](#race-log).
 
 Every number comes from a function in the `myrun` Python package, so the same data
 is one import away in a notebook.
@@ -44,7 +47,7 @@ an error notice on the pages that use it, and `python -m myrun.report status` li
 |---|---|---|
 | Wellness | Parquet, one row per day | `inputs.wellness_parquet` |
 | Plan | CSV | `inputs.plan_csv` |
-| Race log | CSV with your own headers | `inputs.race_log_csv` + `race_log_columns` |
+| Race log | kept by myrun itself (`races.dir`), or a CSV with your own headers | `races.dir`, or `inputs.race_log_csv` + `race_log_columns` |
 | Garmin activities | CSV or Parquet, one row per activity | `inputs.garmin_activities` |
 
 The database, the wellness file and the Garmin file are marked stale when older than
@@ -88,9 +91,48 @@ date,session,type,distance_km
 - If no row falls in the current Monday to Sunday week, the plan is shown as "empty"
   (out of date) rather than as current.
 
-### Race log (CSV)
+### Race log
 
-Your headers can be anything; the config maps them to myrun's field names. Only `name` and
+Set a folder and myrun keeps the race log itself, as `races.db` (SQLite) plus a `diplomas/`
+folder in it. This is the one input the dashboard writes, so the folder must be writable:
+
+```yaml
+races:
+  dir: ~/myrun-races
+```
+
+The **Races** page lists every race, planned or run, and edits them. The same from a shell:
+
+```bash
+python -m myrun.races add "City 10K" 2026-09-20 distance_km=10 type=road
+python -m myrun.races set "city 10k 2026" official_time_s=42:41 rank_all=840 total_all=11390
+python -m myrun.races attach "city 10k 2026" ~/Downloads/diploma.pdf
+python -m myrun.races list --year 2026        # also: show, bests, fill, sync, export, fields
+python -m myrun.races import races.csv --columns columns.yaml --date-format %d/%m/%Y
+```
+
+- **What the watch knows is filled in for you.** A race is matched to the run or walk on
+  its date whose distance is within 20 % of the race's (the longest one when the log has no
+  distance). Its total time, distance, climb and the Strava and Garmin links go into the
+  empty `watch_*` and link fields. A value that is already there is never replaced, and each
+  field remembers where it came from (typed, watch, plan, import, or whatever `--source` a
+  script of yours names).
+- **`sync`** is the daily upkeep, for a scheduled job: races ahead in the plan become planned
+  races, races that were run get their watch values and the status done, and it lists what
+  is still open (a result without official time, rank or diploma; a planned race with no
+  run on its day). `sync --json` gives the same as data, so a script of your own can look
+  the missing results up and write them back with `set --if-empty --source NAME`.
+- **`import`** reads a CSV once: the YAML file maps field names (`python -m myrun.races
+  fields`) to your headers. Rows already in the log (same date and name) are skipped.
+- **`export`** writes the whole log as one CSV, for a spreadsheet.
+- The rest of the dashboard (the race build-up, the like-for-like comparison, the route
+  analyzer's "races like this route") reads the races that were run from this log.
+
+Back the folder up: unlike `cache_dir`, it holds what you typed.
+
+### Race log from a CSV
+
+Without `races.dir`, a CSV you keep elsewhere works as a read-only race log. Your headers can be anything; the config maps them to myrun's field names. Only `name` and
 `date` are required. The left side is the field, the right side the header in your file:
 
 ```yaml
@@ -171,7 +213,8 @@ keys are an error, so a typo is reported rather than ignored. Only `strava_db` i
 | `strava_db` | required | path of the statistics-for-strava SQLite file |
 | `cache_dir` | `~/.cache/myrun` | derived data (per-km heart rate); safe to delete |
 | `inputs.wellness_parquet`, `plan_csv`, `race_log_csv`, `garmin_activities` | unset | the optional inputs above |
-| `race_log_columns`, `race_log_date_format` | see above | race log header mapping and date format (`%d/%m/%Y`) |
+| `races.dir` | unset | folder of the race log myrun keeps (`races.db`, `diplomas/`); when set, `race_log_csv` is not read |
+| `race_log_columns`, `race_log_date_format` | see above | header mapping and date format (`%d/%m/%Y`) of a race log CSV |
 | `wellness_columns` | none | map your wellness headers to myrun's field names |
 | `links.statistics_for_strava_url` | unset | base URL of your statistics-for-strava site, to link activities |
 | `hr.max_hr` | observed | maximum heart rate; default is the highest run max of the last 12 months (all runs if fewer than 5), ignoring spikes more than 10 % above the 90th percentile of run maxima |
@@ -243,7 +286,7 @@ without it "today" and the day a late-evening run falls on can be off by a day (
 warning at start when it sees this).
 
 Use container paths in that config file: `strava_db: /data/strava.db`, `/inputs/...` for the
-optional inputs, `cache_dir: /cache`. The image runs as UID 1000, so the mounted files must be
+optional inputs, `cache_dir: /cache`. Mount the race log folder (`races.dir`) read-write. The image runs as UID 1000, so the mounted files must be
 readable by it and the cache volume writable (the container's `HOME` is `/tmp`).
 
 Text reports for scripts or chat tools: `uv run python -m myrun.report fitness|race|dashboard|status`.
