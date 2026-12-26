@@ -213,6 +213,15 @@ def test_fill_without_a_distance_takes_the_longest(log, today):
     assert match.fill(log, race_id)["activity_id"] == RACE
 
 
+def test_a_run_wins_over_a_walk_of_a_closer_distance():
+    day = pd.DataFrame({"activity_id": ["warm-up", "race", "walk home"], "sport": ["Run", "Run", "Walk"],
+                        "distance_km": [4.57, 5.045, 5.002]})
+    assert match.pick(day, 5)["activity_id"] == "race"
+    assert match.pick(day[day["sport"] == "Walk"], 5)["activity_id"] == "walk home"   # a walked march
+    assert match.pick(day, None)["activity_id"] == "race"
+    assert match.pick(day, 21.1) is None and match.pick(day.iloc[0:0], 5) is None
+
+
 def test_typed_watch_values_survive_a_fill(log, today):
     race_id = _race(log, watch_time_s="45:10")
     match.fill(log, race_id)

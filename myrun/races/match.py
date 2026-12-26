@@ -2,8 +2,8 @@
 the links to the activity. Also: races ahead in the plan become planned races in the log.
 
 A race is matched to the run or walk recorded on its date whose distance is closest to the
-race's, within 20 % (the same rule that marks an activity as a race); without a distance
-in the log it is the longest one that day. Filling never replaces a value that is there.
+race's, within 20 % (the same rule that marks an activity as a race), a run before a walk;
+without a distance in the log it is the longest one that day. Filling never replaces a value that is there.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from contextlib import closing
 import pandas as pd
 
 from myrun import fmt, links
-from myrun.config import Config, load_config
+from myrun.config import RUN_SPORTS, Config, load_config
 from myrun.dates import today_ts
 from myrun.optional import (RACE_MATCH_TOLERANCE, SURFACES, read_garmin_activities, read_plan)
 from myrun.races import store
@@ -47,16 +47,19 @@ def day_activities(cfg: Config, day) -> pd.DataFrame:
 
 
 def pick(activities: pd.DataFrame, distance_km) -> pd.Series | None:
-    """The activity that is the race, or None when none fits."""
-    if activities.empty:
-        return None
-    if store.is_empty(distance_km) or not distance_km:
-        return activities.loc[activities["distance_km"].idxmax()]
-    gap = (activities["distance_km"] - float(distance_km)).abs()
-    best = gap.idxmin()
-    if gap[best] > RACE_MATCH_TOLERANCE * float(distance_km):
-        return None
-    return activities.loc[best]
+    """The activity that is the race, or None when none fits. Runs are looked at first: a
+    walk counts only when no run fits (the walk home after a 5 km race is 5 km too)."""
+    runs = activities[activities["sport"].isin(RUN_SPORTS)]
+    for pool in (runs, activities.drop(runs.index)):
+        if pool.empty:
+            continue
+        if store.is_empty(distance_km) or not distance_km:
+            return pool.loc[pool["distance_km"].idxmax()]
+        gap = (pool["distance_km"] - float(distance_km)).abs()
+        best = gap.idxmin()
+        if gap[best] <= RACE_MATCH_TOLERANCE * float(distance_km):
+            return pool.loc[best]
+    return None
 
 
 def _garmin_url(cfg: Config, start: pd.Timestamp) -> str | None:
