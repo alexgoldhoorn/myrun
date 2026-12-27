@@ -59,13 +59,29 @@ def strip_html(items: list[tuple[str, str]]) -> str:
     return f'<div class="mr-strip">{parts}</div>'
 
 
-def summary_html(items: list[tuple[str, str]]) -> str:
+def summary_html(items: list[tuple]) -> str:
     """A row of small cards holding a label and a ready-made value, nothing else.
 
-    The row wraps instead of cutting text off, so a value is always shown in full."""
+    The row wraps instead of cutting text off, so a value is always shown in full. An item may
+    add a line under its value and the colour band (1-4) to tint it with: (label, value,
+    under, band)."""
     parts = "".join(f'<div class="mr-card mr-compact"><div class="mr-label">{escape(label)}</div>'
-                    f'<div class="mr-value">{escape(value)}</div></div>' for label, value in items)
+                    f'<div class="mr-value">{escape(value)}</div>{_under_html(*more)}</div>'
+                    for label, value, *more in items)
     return f'<div class="mr-row mr-row-compact">{parts}</div>' if parts else ""
+
+
+def _under_html(text: str = "", band: int | None = None) -> str:
+    if not text:
+        return ""
+    return f'<span class="mr-band mr-band-{int(band or 4)}">{escape(text)}</span>'
+
+
+def legend_html(keys: list[tuple[str, str]], text: str = "") -> str:
+    """One line explaining colours: (label, colour name in theme.COLOURS) swatches, then text."""
+    parts = "".join(f'<span class="mr-key" style="background: var(--mr-{name})">{escape(label)}</span>'
+                    for label, name in keys)
+    return f'<div class="mr-legend">{parts}<span>{escape(text)}</span></div>'
 
 
 def links_html(items: list[tuple[str, str | None]]) -> str:

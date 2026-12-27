@@ -24,8 +24,11 @@ Strava or Garmin, so it needs no API keys and runs entirely on your own machine.
 - **Analysis**: the route of a run or of any GPX file (a race, a planned loop): profile
   coloured by gradient, climbs and descents, trail type and surface on a map, sections,
   downloads. See [Route analyzer](#route-analyzer).
-- **Races**: your race log. Every race run or planned, with official time, ranks, the
-  watch's own numbers, links and the diploma; add and edit them on the page.
+- **Races**: your race log. Every race run or planned, with official time, ranks (also as
+  a share of the field), the watch's own numbers, links and the diploma, in a table you can
+  filter and sort; add and edit them on the page. Its **Progress** view shows the personal
+  bests, each distance over the years, the same race year by year, your position in the
+  field, pacing, hilly races on one effort scale and each result against the expected time.
   See [Race log](#race-log).
 
 Every number comes from a function in the `myrun` Python package, so the same data
@@ -107,7 +110,7 @@ The **Races** page lists every race, planned or run, and edits them. The same fr
 python -m myrun.races add "City 10K" 2026-09-20 distance_km=10 type=road
 python -m myrun.races set "city 10k 2026" official_time_s=42:41 rank_all=840 total_all=11390
 python -m myrun.races attach "city 10k 2026" ~/Downloads/diploma.pdf
-python -m myrun.races list --year 2026        # also: show, bests, fill, sync, export, fields
+python -m myrun.races list --year 2026        # also: show, bests, progress, fill, sync, export, fields
 python -m myrun.races import races.csv --columns columns.yaml --date-format %d/%m/%Y
 ```
 
@@ -125,6 +128,20 @@ python -m myrun.races import races.csv --columns columns.yaml --date-format %d/%
 - **`import`** reads a CSV once: the YAML file maps field names (`python -m myrun.races
   fields`) to your headers. Rows already in the log (same date and name) are skipped.
 - **`export`** writes the whole log as one CSV, for a spreadsheet.
+- **`progress`** prints what the Progress view shows: bests, the history per distance, races
+  run more than once, seasons and hilly races. `--distance 10k` (or `5k`, `half`,
+  `marathon`) keeps one distance, `--race "city 10k 2026"` places one race in the log, and
+  with `--headline` prints one line only when that race was a personal best or the fastest
+  edition (for a scheduled job's message).
+  - A personal best is the fastest official time at 5 km, 10 km, the half marathon or the
+    marathon on a road, with a little slack on the distance.
+  - Editions of one race are found by name, without years and edition numbers, and by
+    distance. When the course length changed between years they are compared by pace.
+  - Halves come from the split times (`splits`, as `5k 22:47, 10k 46:34`) and only when a
+    timing mat stood near halfway.
+  - Effort pace counts every 100 m of climb as one more kilometre.
+  - The expected time scales your best road race of the year before to the distance
+    (Riegel). The weather at the start comes from the run recorded that day.
 - The rest of the dashboard (the race build-up, the like-for-like comparison, the route
   analyzer's "races like this route") reads the races that were run from this log.
 

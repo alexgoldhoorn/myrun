@@ -3,6 +3,9 @@
 list    [--year Y] [--type road|trail|mixed] [--status planned|done|dnf|dns] [--query TEXT]
 show    RACE                  one race in full; RACE is an id, a date or part of the name
 bests                         best official time per standard road distance
+progress [--distance 5k|10k|half|marathon] [--race RACE [--headline]]
+                              bests, repeated races, seasons and climb; --race: one race
+                              in context; --headline: its one line, if it is notable
 add     NAME DATE [field=value ...]
 set     RACE field=value ...  [--if-empty] [--source NAME]   (field= clears a field)
 delete  RACE
@@ -30,7 +33,7 @@ from pathlib import Path
 import yaml
 
 from myrun.config import ConfigError, load_config
-from myrun.races import match, store, tools
+from myrun.races import match, progress, store, tools
 
 
 def _pairs(items: list[str]) -> dict:
@@ -55,6 +58,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, default=100)
     sub.add_parser("show").add_argument("race")
     sub.add_parser("bests")
+    p = sub.add_parser("progress")
+    p.add_argument("--distance", default="")
+    p.add_argument("--race")
+    p.add_argument("--headline", action="store_true")
     p = sub.add_parser("add")
     p.add_argument("name")
     p.add_argument("date")
@@ -97,6 +104,16 @@ def main(argv: list[str] | None = None) -> int:
             print(tools.show_text(cfg, args.race))
         elif args.command == "bests":
             print(tools.bests_text(cfg))
+        elif args.command == "progress":
+            if args.headline:
+                if not args.race:
+                    raise store.RaceLogError("--headline needs --race")
+                if text := progress.headline(cfg, args.race):
+                    print(text)
+            elif args.race:
+                print(progress.race_text(cfg, args.race))
+            else:
+                print(progress.report_text(cfg, args.distance))
         elif args.command == "add":
             race_id = store.add(cfg, {"name": args.name, "date": args.date, **_pairs(args.values)})
             filled = match.fill(cfg, race_id)

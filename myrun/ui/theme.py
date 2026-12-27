@@ -22,6 +22,14 @@ COLOURS = {
     "line": ("#2a78d6", "#3987e5"), "good": ("#15803d", "#22c55e"),
     "warn": ("#b45309", "#fbbf24"), "bad": ("#dc2626", "#f87171"),
     "neutral": ("#5c636a", "#9aa4b1"),
+    # the race list: tints over either background, so the theme's text stays readable.
+    # band1-3: finishing position, one scale (top 10 %, 25 %, 50 %)
+    "band1": ("rgba(21,128,61,0.38)", "rgba(34,197,94,0.45)"),
+    "band2": ("rgba(21,128,61,0.23)", "rgba(34,197,94,0.28)"),
+    "band3": ("rgba(21,128,61,0.10)", "rgba(34,197,94,0.13)"),
+    "pb": ("rgba(237,161,0,0.35)", "rgba(237,161,0,0.38)"),
+    "type-trail": ("rgba(235,104,52,0.18)", "rgba(217,89,38,0.30)"),
+    "type-mixed": ("rgba(74,58,167,0.15)", "rgba(144,133,233,0.26)"),
 }
 
 
@@ -75,6 +83,13 @@ _RULES = """
 .mr-day-future { background: transparent; border: 1px dashed var(--mr-border); }
 .mr-compact { min-height: 0; padding-bottom: 0.75rem; }
 .mr-compact .mr-value { font-size: 1.35rem; white-space: nowrap; }
+.mr-band { align-self: flex-start; font-size: 0.8rem; font-weight: 500; color: var(--mr-text);
+           border-radius: 0.25rem; padding: 0 0.35rem; }
+.mr-band-1 { background: var(--mr-band1); } .mr-band-2 { background: var(--mr-band2); }
+.mr-band-3 { background: var(--mr-band3); } .mr-band-4 { padding: 0; }
+.mr-legend { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; align-items: center;
+             font-size: 0.8rem; color: var(--mr-muted); margin: -0.5rem 0 0.75rem 0; }
+.mr-key { display: inline-block; border-radius: 0.25rem; padding: 0 0.4rem; color: var(--mr-text); }
 .mr-links { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 0.75rem 0; }
 .mr-link { border: 1px solid var(--mr-border); border-radius: 0.5rem; padding: 0.6rem 0.9rem;
            background: var(--mr-surface); color: var(--mr-text) !important; font-size: 0.9rem;

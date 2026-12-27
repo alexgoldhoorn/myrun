@@ -6,9 +6,9 @@ import pandas as pd
 import streamlit as st
 
 from myrun import fmt
-from myrun.races import match, store
+from myrun.races import listing, match, progress, store
 from myrun.races import tools as race_tools
-from myrun.ui import cards, common
+from myrun.ui import cards, common, race_progress
 
 cfg = common.setup("Races")
 acts = common.load_activities(cfg)
@@ -31,6 +31,7 @@ def _done(message: str, race_id: int | None = None) -> None:
         st.query_params["race"] = str(race_id)
     for key in [k for k in st.session_state if str(k).startswith("mr_races-")]:
         del st.session_state[key]
+    st.session_state.pop("mr_races_last", None)    # filters that hide the race are reset
     st.rerun()
 
 
@@ -88,12 +89,7 @@ if races.empty:
 run = races[races["status"].isin(["done", "dnf"])]
 planned = races[(races["status"] == "planned") & (races["date"] >= today)].sort_values("date")
 items = [("Races run", f"{len(run)}"), ("This year", f"{int((run['date'].dt.year == today.year).sum())}")]
-road = run[(run["type"] == "road") & run["official_time_s"].notna()]
-for label, km, tolerance in race_tools.BEST_DISTANCES:
-    near = road[(road["distance_km"] - km).abs() <= tolerance]
-    if len(near):
-        best = near.loc[near["official_time_s"].idxmin()]
-        items.append((f"Best {label}", f"{race_tools.clock(best['official_time_s'])} · {best['date']:%Y}"))
+items += race_progress.best_cards(progress.bests(races))
 st.markdown(cards.summary_html(items), unsafe_allow_html=True)
 if len(planned):
     strip = []
@@ -103,65 +99,118 @@ if len(planned):
         strip.append(("Next" if not strip else "Then", f"{race.name.strip()}, {race.date:%a %d %b}, {when}"))
     st.markdown(cards.strip_html(strip), unsafe_allow_html=True)
 
+# ---- log or progress ---------------------------------------------------------------------
+VIEWS = ("Log", "Progress")
+if "mr-races-view" not in st.session_state:
+    st.session_state["mr-races-view"] = (
+        "Progress" if st.query_params.get("view") == "progress" else "Log")
+view = st.segmented_control("View", VIEWS, key="mr-races-view", label_visibility="collapsed") or "Log"
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _context(_races: pd.DataFrame, _acts: pd.DataFrame, key: tuple):
+    return race_progress.build(_races, _acts)
+
+
+# Built again when a race is added, changed or deleted, or an input file changes.
+context = _context(races, acts, (len(races), int(races["id"].sum()), str(races["updated_at"].max()),
+                                 common._key(cfg)))
+if view == "Progress":
+    st.query_params["view"] = "progress"
+    race_progress.render(context)
+    common.footer(acts, states)
+    st.stop()
+if "view" in st.query_params:
+    del st.query_params["view"]
+
 # ---- the list ----------------------------------------------------------------------------
-f1, f2, f3 = st.columns([3, 2, 2])
-query = f1.text_input("Search", placeholder="name or place")
+# Filter keys do not start with "mr_races-": those are dropped when the selection starts over.
+FILTERS = {"mr-flt-query": "", "mr-flt-year": "All", "mr-flt-type": [], "mr-flt-distance": [],
+           "mr-flt-status": "All"}
+
+
+def _reset_filters() -> None:
+    for name, empty in FILTERS.items():
+        st.session_state[name] = list(empty) if isinstance(empty, list) else empty
+
+
+def _filtered() -> pd.DataFrame:
+    chosen = st.session_state
+    year = chosen["mr-flt-year"]
+    found = race_tools.filtered(cfg, year=None if year == "All" else year,
+                                query=chosen["mr-flt-query"])
+    return listing.narrow(found, chosen["mr-flt-type"], chosen["mr-flt-distance"],
+                          chosen["mr-flt-status"]).reset_index(drop=True)
+
+
+for name, empty in FILTERS.items():
+    st.session_state.setdefault(name, list(empty) if isinstance(empty, list) else empty)
+wanted = st.query_params.get("race")
+arrived = wanted != st.session_state.get("mr_races_last")      # the URL changed: follow it
+if arrived:
+    for key in [k for k in st.session_state if str(k).startswith("mr_races-")]:
+        del st.session_state[key]
+    # a race named in the URL is always shown: filters that hide it are cleared
+    if wanted in set(races["id"].astype(str)) - set(_filtered()["id"].astype(str)):
+        _reset_filters()
+
 years = sorted(races["date"].dt.year.dropna().astype(int).unique(), reverse=True)
-year = f2.selectbox("Year", ["All", *years])
-kinds = f3.multiselect("Type", sorted(races["type"].dropna().unique()))
-shown = race_tools.filtered(cfg, year=None if year == "All" else year, query=query)
-if kinds:
-    shown = shown[shown["type"].isin(kinds)]
-shown = shown.reset_index(drop=True)
+with st.container(horizontal=True, vertical_alignment="bottom"):
+    st.text_input("Search", placeholder="name or place", key="mr-flt-query", width=200)
+    st.selectbox("Year", ["All", *years], key="mr-flt-year", width=100)
+    st.pills("Type", sorted(races["type"].dropna().unique()), selection_mode="multi",
+             key="mr-flt-type")
+    st.pills("Distance", listing.DISTANCE_GROUPS, selection_mode="multi", key="mr-flt-distance")
+    st.segmented_control("Status", listing.STATUS_FILTERS, key="mr-flt-status")
+shown = _filtered()
+with st.container(horizontal=True, vertical_alignment="center"):
+    st.caption(f"{len(shown)} of {len(races)} races", width="content")
+    st.button("Reset filters", on_click=_reset_filters, type="tertiary",
+              disabled=all(st.session_state[k] == v for k, v in FILTERS.items()))
 if shown.empty:
     st.caption("No races match.")
     common.footer(acts, states)
     st.stop()
 
-listing = pd.DataFrame({
-    "date": shown["date"],
-    "name": shown["name"].str.strip(),
-    "place": shown["place"].fillna(""),
-    "type": shown["type"].fillna(""),
-    "distance_km": shown["distance_km"],
-    "elevation_m": shown["elevation_m"],
-    "time": [race_tools.clock(o) if not store.is_empty(o) else
-             (f"{race_tools.clock(w)} (watch)" if not store.is_empty(w) else "")
-             for o, w in zip(shown["official_time_s"], shown["watch_time_s"])],
-    "pace": [race_tools.pace(o, km).removesuffix("/km") if not store.is_empty(o) else ""
-             for o, km in zip(shown["official_time_s"], shown["distance_km"])],
-    "rank": [race_tools._rank(r, t, p).split(" (")[0] for r, t, p in
-             zip(shown["rank_all"], shown["total_all"], shown["rank_pct"])],
-    "rank_pct": shown["rank_pct"],
-    "status": shown["status"].where(shown["status"] != "done", ""),
-    "diploma": shown["diploma"].notna() & (shown["diploma"] != ""),
-})
-wanted = st.query_params.get("race")
-if wanted != st.session_state.get("mr_races_last"):       # the URL changed: follow it
-    for key in [k for k in st.session_state if str(k).startswith("mr_races-")]:
-        del st.session_state[key]
+table = listing.frame(shown, listing.pb_ids(races))
 # Without a race in the URL the page opens on the latest race run, not on a planned one.
 default = (shown.index[shown["id"].astype(str) == str(wanted)].tolist()
            or shown.index[shown["status"] != "planned"].tolist() or [0])
 key = hashlib.sha1(",".join(shown["id"].astype(str)).encode()).hexdigest()[:10]
+dark = st.context.theme.type == "dark"
+
+
+def _number(label: str, **kwargs):
+    return st.column_config.NumberColumn(label, **kwargs)      # the Styler formats the values
+
+
 picked = st.dataframe(
-    listing, hide_index=True, on_select="rerun", selection_mode="single-row",
+    listing.styled(table, dark), hide_index=True, on_select="rerun", selection_mode="single-row",
     key=f"mr_races-{key}", selection_default={"selection": {"rows": default[:1]}},
-    height=min(36 * (len(listing) + 1) + 2, 420),
+    height=min(36 * (len(table) + 1) + 2, 520), placeholder="",
     column_config={
-        "date": st.column_config.DateColumn(fmt.label("date"), format="DD MMM YYYY"),
-        "name": st.column_config.TextColumn("Race"),
-        "place": st.column_config.TextColumn(fmt.label("place")),
-        "type": st.column_config.TextColumn(fmt.label("type")),
-        "distance_km": st.column_config.NumberColumn("km", format="%.1f"),
-        "elevation_m": st.column_config.NumberColumn("D+ m", format="%.0f"),
-        "time": st.column_config.TextColumn("Time"),
-        "pace": st.column_config.TextColumn("min/km"),
-        "rank": st.column_config.TextColumn("Rank"),
-        "rank_pct": st.column_config.NumberColumn("Rank %", format="%.1f"),
-        "status": st.column_config.TextColumn("Status"),
-        "diploma": st.column_config.CheckboxColumn("Diploma"),
+        "date": st.column_config.DatetimeColumn(fmt.label("date"), width=80),
+        "name": st.column_config.TextColumn("Race", width=215),
+        "type": st.column_config.TextColumn(fmt.label("type"), width=55),
+        "distance_km": _number("km", width=50),
+        "elevation_m": _number("D+ m", width=55),
+        "time_s": _number("Time", width=110),
+        "pace_s": _number("min/km", width=60),
+        "rank": _number("Rank", width=95),
+        "rank_pct": _number("Overall %", width=85,
+                            help="Position as a share of all finishers: top x %, lower is better"),
+        "rank_gender_pct": _number("Gender %", width=85,
+                                   help="Position as a share of the finishers of your gender"),
+        "rank_category_pct": _number("Category %", width=90,
+                                     help="Position as a share of the age category"),
+        "diploma": st.column_config.CheckboxColumn("Diploma", width=65),
     })
+st.markdown(cards.legend_html(
+    [*((f"top {edge} %", f"band{n}") for n, edge in enumerate(listing.PCT_BANDS, start=1)),
+     ("PB", "pb"), *((kind, f"type-{kind}") for kind in listing.TINTED_TYPES)],
+    "The % columns give the position as top x % of the finishers: lower is better. "
+    "PB: personal best at that distance on that day (road, official time)."),
+    unsafe_allow_html=True)
 sel = [i for i in (picked.selection.rows if picked is not None else []) if i < len(shown)]
 row = shown.iloc[sel[0] if sel else default[0]]
 race_id = int(row["id"])
@@ -203,13 +252,14 @@ for label, rank, total, pct in (("Rank", "rank_all", "total_all", "rank_pct"),
         continue
     if rank == "rank_category" and not store.is_empty(race.get("category")):
         label = str(race["category"])
-    if not store.is_empty(row[pct]):
-        label += f" · top {row[pct]:.1f} %"
     of = "" if store.is_empty(race.get(total)) else f" / {int(race[total])}"
-    detail.append((label, f"{int(race[rank])}{of}"))
+    under = "" if store.is_empty(row[pct]) else f"top {row[pct]:.1f} %"
+    detail.append((label, f"{int(race[rank])}{of}", under, listing.pct_band(row[pct])))
 st.markdown(cards.summary_html(detail), unsafe_allow_html=True)
 if not store.is_empty(race.get("splits")):
     st.caption(f"Splits: {race['splits']}")
+if race["status"] == "done":
+    race_progress.render_race(context, race)
 
 course = []
 for label, stated, measured, unit in (("Distance", "distance_km", "watch_distance_km", "km"),
