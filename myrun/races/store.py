@@ -2,7 +2,8 @@
 
 One row per race, planned or run. Values you typed are never replaced by an automatic
 fill: `update(..., only_empty=True)` writes only fields that are still empty, and every
-field remembers where its value came from (`sources`: manual, watch, mail, web, plan, import).
+field remembers where its value came from (`sources`: manual, watch, mail, web, diploma,
+plan, import).
 
 The database uses SQLite's rollback journal, not WAL: every commit then changes the
 file's modification time, which is what the dashboard's cache watches.
@@ -40,7 +41,9 @@ FIELDS: dict[str, tuple[str, str]] = {
     "start_time": ("clock", "Start"),
     "distance_km": ("number", "Distance (km)"),
     "elevation_m": ("number", "Climb (m)"),
-    "official_time_s": ("duration", "Official time"),
+    "official_time_s": ("duration", "Official time"),       # net (chip) time
+    "gun_time_s": ("duration", "Gun time"),                 # from the start signal
+    "splits": ("text", "Splits"),                           # "5k 0:22:47, 10k 0:46:34"
     "watch_time_s": ("duration", "Watch time"),
     "watch_distance_km": ("number", "Watch distance (km)"),
     "watch_elevation_m": ("number", "Watch climb (m)"),
@@ -51,6 +54,7 @@ FIELDS: dict[str, tuple[str, str]] = {
     "category": ("text", "Category"),
     "rank_category": ("int", "Rank (category)"),
     "total_category": ("int", "Finishers (category)"),
+    "bib": ("text", "Bib"),
     "diploma": ("text", "Diploma"),
     "activity_id": ("text", "Activity"),
     "garmin_url": ("url", "Garmin"),

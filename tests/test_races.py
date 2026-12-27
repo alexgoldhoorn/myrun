@@ -362,3 +362,13 @@ def test_page_shows_and_edits_a_race(tmp_path, monkeypatch):
     at.run()
     assert not at.exception
     assert store.get(cfg, race_id)["rank_all"] == 90
+
+
+def test_gun_time_bib_and_splits_are_fields(log):
+    race_id = _race(log, official_time_s="1:35:41", gun_time_s="1:36:41", bib="1700",
+                    splits="5k 0:22:47, 10k 0:46:34")
+    race = store.get(log, race_id)
+    assert (race["gun_time_s"], race["bib"], race["splits"]) == (5801, "1700", "5k 0:22:47, 10k 0:46:34")
+    frame = store.export_frame(log)
+    assert {"Gun time", "Bib", "Splits"} <= set(frame.columns)
+    assert frame.loc[0, "Gun time"] == "1:36:41"

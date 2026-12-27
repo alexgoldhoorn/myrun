@@ -178,6 +178,8 @@ facts = [f"{row['date']:%A %d %B %Y}"]
 for field in ("start_time", "place", "type"):
     if not store.is_empty(race.get(field)):
         facts.append(str(race[field]))
+if not store.is_empty(race.get("bib")):
+    facts.append(f"bib {race['bib']}")
 if race["status"] != "done":
     facts.append({"planned": "planned", "dnf": "did not finish", "dns": "did not start"}[race["status"]])
 st.caption(" · ".join(facts))
@@ -188,6 +190,8 @@ if not store.is_empty(official):
     detail.append(("Official time", race_tools.clock(official)))
     if not store.is_empty(race.get("distance_km")):
         detail.append(("Pace", race_tools.pace(official, race["distance_km"])))
+if not store.is_empty(race.get("gun_time_s")):
+    detail.append(("Gun time", race_tools.clock(race["gun_time_s"])))
 if not store.is_empty(watch):
     gap = "" if store.is_empty(official) else f" · {watch - official:+.0f} s"
     detail.append((f"Watch time{gap}", race_tools.clock(watch)))
@@ -204,6 +208,8 @@ for label, rank, total, pct in (("Rank", "rank_all", "total_all", "rank_pct"),
     of = "" if store.is_empty(race.get(total)) else f" / {int(race[total])}"
     detail.append((label, f"{int(race[rank])}{of}"))
 st.markdown(cards.summary_html(detail), unsafe_allow_html=True)
+if not store.is_empty(race.get("splits")):
+    st.caption(f"Splits: {race['splits']}")
 
 course = []
 for label, stated, measured, unit in (("Distance", "distance_km", "watch_distance_km", "km"),
@@ -264,6 +270,7 @@ with st.expander("Edit"):
                                      if race.get("type") in options else 0)
         groups = (("place", "start_time", "distance_km", "elevation_m"),
                   ("official_time_s", "watch_time_s", "watch_distance_km", "watch_elevation_m"),
+                  ("gun_time_s", "bib", "splits"),
                   ("rank_all", "total_all", "rank_gender", "total_gender"),
                   ("category", "rank_category", "total_category"),
                   ("web", "garmin_url", "strava_url"))
