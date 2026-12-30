@@ -173,6 +173,13 @@ def test_suggestion_from_the_best_of_the_last_year(log):
     assert planner.suggest(races, None) is None
 
 
+def test_last_years_edition_still_counts_on_race_day(log):
+    _done(log, "2025-12-31", 10, "41:23")
+    _done(log, "2026-04-12", 10, "42:31")
+    for day in ("2026-12-30", "2026-12-31", "2027-01-20"):
+        assert "41:23" in planner.suggest(store.table(log), 10, today=pd.Timestamp(day))["basis"]
+
+
 def test_more_climb_than_the_best_race_costs_time(log):
     _done(log, "2026-09-01", 10, "41:00", climb=50)
     races, today = store.table(log), pd.Timestamp("2026-12-01")

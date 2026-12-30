@@ -214,11 +214,12 @@ def _from_vo2max(vo2max: pd.Series, date: pd.Timestamp, distance_km: float):
     return seconds, "vo2max", f"VO2max {value:g} on {before.index[-1]:%Y-%m-%d}"
 
 
-def best_basis(results: pd.DataFrame, date: pd.Timestamp, distance_km: float):
+def best_basis(results: pd.DataFrame, date: pd.Timestamp, distance_km: float,
+               max_age_days: int = RIEGEL_MAX_AGE_DAYS):
     """(seconds over `distance_km`, the result they come from) for the best road result of the
-    year before `date` at the nearest distance, scaled by Riegel's formula; None without one."""
+    `max_age_days` before `date` at the nearest distance, scaled by Riegel's formula; None without one."""
     earlier = results[(results["date"] < date)
-                      & (results["date"] >= date - pd.Timedelta(days=RIEGEL_MAX_AGE_DAYS))]
+                      & (results["date"] >= date - pd.Timedelta(days=max_age_days))]
     if earlier.empty:
         return None
     ratio = earlier["distance_km"] / distance_km

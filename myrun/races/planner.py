@@ -36,6 +36,9 @@ HILLY_M_PER_KM = 15.0
 # What 100 m of climb costs on the road, in flat km. Measured: a learned grade curve over 28
 # road courses of 5 to 13 m/km gave 0.13 to 0.25, since most of the climb is run down again.
 ROAD_KM_PER_100M = 0.2
+# Chosen: a year and a few weeks. A yearly race moves by days, and last year's edition is the
+# result that says most about this one, so it must not drop out just before race day.
+RESULT_MAX_AGE_DAYS = 400
 MIN_HISTORY = 5               # results needed before your own spread replaces the default one
 DEFAULT_SPREAD_PCT = (-1.0, 1.0, 3.0)  # chosen: A, B, C against the expected time
 
@@ -334,7 +337,8 @@ def suggest(races: pd.DataFrame, distance_km: float | None, climb_m: float | Non
             return None
         basis = f"the {len(alike)} races in your log most like it in distance and climb"
     else:
-        found = context.best_basis(context._road_results(races), today, distance_km)
+        found = context.best_basis(context._road_results(races), today, distance_km,
+                                   RESULT_MAX_AGE_DAYS)
         if found is None:
             return None
         expected, best = found
