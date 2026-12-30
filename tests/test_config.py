@@ -156,3 +156,14 @@ thresholds: {load_bands: [0.7, 1.2, 1.6], stale_hours: 24}
 """))
     assert cfg.hr_zone_upper_bounds == (125, 145, 160, 172) and cfg.easy_hr_band == (125, 148)
     assert cfg.load_bands == (0.7, 1.2, 1.6) and cfg.stale_hours == 24.0
+
+
+def test_pacepro_is_a_switch(tmp_path):
+    path = tmp_path / "c.yaml"
+    path.write_text("strava_db: x.db\nraces: {dir: r, pacepro: true}\n")
+    assert load_config(path).pacepro is True
+    path.write_text("strava_db: x.db\nraces: {dir: r}\n")
+    assert load_config(path).pacepro is False
+    path.write_text("strava_db: x.db\nraces: {dir: r, pacepro: maybe}\n")
+    with pytest.raises(ConfigError, match="true or false"):
+        load_config(path)

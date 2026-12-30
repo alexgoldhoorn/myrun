@@ -74,6 +74,10 @@ _SCHEMA = (
     + ", ".join(f"{name} {_SQL_TYPES.get(kind, 'TEXT')}" for name, (kind, _) in FIELDS.items())
     + ", sources TEXT NOT NULL DEFAULT '{}', created_at TEXT, updated_at TEXT)"
 )
+# The plan of a race (goals, paces per part) as JSON, see planner.py. A table of its own: it is
+# one document, not a field to fill, import or export.
+_PLANS = ("CREATE TABLE IF NOT EXISTS race_plans (race_id INTEGER PRIMARY KEY, "
+          "plan TEXT NOT NULL, updated_at TEXT)")
 
 
 class RaceLogError(Exception):
@@ -105,6 +109,7 @@ def connect(cfg: Config) -> sqlite3.Connection:
     conn = sqlite3.connect(folder / DB_NAME, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute(_SCHEMA)
+    conn.execute(_PLANS)
     have = {r[1] for r in conn.execute("PRAGMA table_info(races)")}
     for name, (kind, _) in FIELDS.items():       # a field added in a later version
         if name not in have:
@@ -335,11 +340,32 @@ def update(cfg: Config, race_id: int, values: dict, source: str = "manual",
 
 
 def delete(cfg: Config, race_id: int) -> dict:
-    """Remove a race (its diploma file stays in the folder). Returns the removed row."""
+    """Remove a race and its plan (its diploma file stays in the folder). Returns the
+    removed row."""
     row = get(cfg, race_id)
     with closing(connect(cfg)) as conn, conn:
+        conn.execute("DELETE FROM race_plans WHERE race_id = ?", (int(race_id),))
         conn.execute("DELETE FROM races WHERE id = ?", (int(race_id),))
     return row
+
+
+# ---- plans --------------------------------------------------------------------------------
+
+def plan(cfg: Config, race_id: int) -> dict | None:
+    """The saved plan of a race, or None."""
+    with closing(connect(cfg)) as conn:
+        row = conn.execute("SELECT plan FROM race_plans WHERE race_id = ?",
+                           (int(race_id),)).fetchone()
+    return json.loads(row["plan"]) if row else None
+
+
+def save_plan(cfg: Config, race_id: int, values: dict) -> None:
+    get(cfg, race_id)                              # a plan belongs to a race in the log
+    with closing(connect(cfg)) as conn, conn:
+        conn.execute("INSERT INTO race_plans (race_id, plan, updated_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT (race_id) DO UPDATE SET plan = excluded.plan, "
+                     "updated_at = excluded.updated_at",
+                     (int(race_id), json.dumps(values, ensure_ascii=False), _now()))
 
 
 # ---- diplomas -----------------------------------------------------------------------------

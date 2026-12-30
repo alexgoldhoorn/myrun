@@ -144,6 +144,8 @@ def show_text(cfg: Config, ref: str) -> str:
         lines.append(f"Pace (official time, official distance): {pace(official, race['distance_km'])}")
     if not store.is_empty(official) and not store.is_empty(watch):
         lines.append(f"Watch minus official: {watch - official:+.0f} s")
+    from myrun.races import planner        # here: planner formats with this module
+    lines += [f"Goal {goal}: {text}" for goal, text in planner.goals_text(store.plan(cfg, race["id"]))]
     missing = [store.FIELDS[f][1].lower() for f in RESULT_FIELDS if store.is_empty(race.get(f))]
     if missing and race["status"] == "done":
         lines.append(f"Still missing: {', '.join(missing)}")

@@ -214,7 +214,9 @@ def _from_vo2max(vo2max: pd.Series, date: pd.Timestamp, distance_km: float):
     return seconds, "vo2max", f"VO2max {value:g} on {before.index[-1]:%Y-%m-%d}"
 
 
-def _from_riegel(results: pd.DataFrame, date: pd.Timestamp, distance_km: float):
+def best_basis(results: pd.DataFrame, date: pd.Timestamp, distance_km: float):
+    """(seconds over `distance_km`, the result they come from) for the best road result of the
+    year before `date` at the nearest distance, scaled by Riegel's formula; None without one."""
     earlier = results[(results["date"] < date)
                       & (results["date"] >= date - pd.Timedelta(days=RIEGEL_MAX_AGE_DAYS))]
     if earlier.empty:
@@ -223,9 +225,16 @@ def _from_riegel(results: pd.DataFrame, date: pd.Timestamp, distance_km: float):
     ratio = ratio.where(ratio >= 1, 1 / ratio)
     near = earlier[ratio <= ratio.min() * SAME_DISTANCE_RATIO]
     times = near["official_time_s"] * (distance_km / near["distance_km"]) ** RIEGEL_EXPONENT
-    best = near.loc[times.idxmin()]
+    return float(times.min()), near.loc[times.idxmin()]
+
+
+def _from_riegel(results: pd.DataFrame, date: pd.Timestamp, distance_km: float):
+    found = best_basis(results, date, distance_km)
+    if found is None:
+        return None
+    seconds, best = found
     basis = f"Riegel from {best['distance_km']:g} km {fmt.duration(best['official_time_s'])}"
-    return float(times.min()), "riegel", basis
+    return seconds, "riegel", basis
 
 
 def predictions(races: pd.DataFrame | None, vo2max=None) -> pd.DataFrame:

@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from myrun import fmt
-from myrun.races import listing, match, progress, store
+from myrun.races import listing, match, planner, progress, store
 from myrun.races import tools as race_tools
 from myrun.ui import cards, common, race_progress
 
@@ -284,6 +284,13 @@ if not store.is_empty(activity_id) and (acts["activity_id"] == activity_id).any(
                 unsafe_allow_html=True)
 else:
     st.markdown(cards.links_html(outgoing), unsafe_allow_html=True)
+if race["status"] == "planned":
+    goals = planner.goals_text(store.plan(cfg, race_id))
+    if goals:
+        st.markdown(cards.strip_html([(f"Goal {g}", text) for g, text in goals]),
+                    unsafe_allow_html=True)
+    st.markdown(cards.page_link_html("Race plan" if goals else "Plan this race", "Plan",
+                                     {"race": str(race_id)}), unsafe_allow_html=True)
 if not store.is_empty(race.get("note")):
     st.markdown(cards.note_html(str(race["note"])), unsafe_allow_html=True)
 

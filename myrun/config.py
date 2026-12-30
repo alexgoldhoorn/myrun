@@ -59,6 +59,7 @@ class Config:
     route_inbox: Path | None = None                     # drop folder for GPX files (None = none)
     route_inbox_label: str | None = None                # how the dashboard names that folder
     races_dir: Path | None = None                       # races.dir: the race log (None = off)
+    pacepro: bool = False                               # races.pacepro: a job of yours sends PacePro requests
 
 
 _TOP = {"strava_db", "cache_dir", "inputs", "race_log_columns", "race_log_date_format", "wellness_columns", "links",
@@ -67,7 +68,7 @@ _INPUTS = {"wellness_parquet", "plan_csv", "race_log_csv", "garmin_activities"}
 _OLD_INPUTS = {"garmin_activities_parquet": "garmin_activities"}   # still accepted
 _LINKS = {"statistics_for_strava_url", "dashboard_url"}
 _ROUTES = {"valhalla_url", "osm_way_tags", "surface_rules", "inbox_dir", "inbox_label"}
-_RACES = {"dir"}
+_RACES = {"dir", "pacepro"}
 _HR = {"max_hr", "zone_upper_bounds", "easy_band", "sensors", "sensors_worn"}
 _THRESHOLDS = {"mixed_hilliness_m_per_km", "efficiency_max_hilliness_m_per_km",
                "grade_class_m_per_km", "load_bands", "stale_hours", "garmin_join_tolerance_s"}
@@ -217,4 +218,8 @@ def load_config(path: str | Path | None = None) -> Config:
         kwargs["route_inbox_label"] = str(routes["inbox_label"])
     if races.get("dir"):
         kwargs["races_dir"] = _path(races["dir"])
+    if races.get("pacepro") is not None:
+        if not isinstance(races["pacepro"], bool):
+            raise ConfigError(f"{source}: 'races.pacepro' must be true or false")
+        kwargs["pacepro"] = races["pacepro"]
     return Config(**kwargs)

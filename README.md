@@ -30,6 +30,9 @@ Strava or Garmin, so it needs no API keys and runs entirely on your own machine.
   bests, each distance over the years, the same race year by year, your position in the
   field, pacing, hilly races on one effort scale and each result against the expected time.
   See [Race log](#race-log).
+- **Race plan**: three goals (A, B, C) for a race ahead, with suggested times, the pace per
+  part and the race clock, climbs weighted by the course, and any goal as a Garmin PacePro
+  plan. See [Race plan](#race-plan).
 
 Every number comes from a function in the `myrun` Python package, so the same data
 is one import away in a notebook.
@@ -147,6 +150,32 @@ python -m myrun.races import races.csv --columns columns.yaml --date-format %d/%
 
 Back the folder up: unlike `cache_dir`, it holds what you typed.
 
+### Race plan
+
+The **Race plan** page plans a race of the log (or one you add there) with three goals: A if
+all goes well, B realistic, C still content.
+
+- **Goal times** start from a suggestion. On the road: your best result of the last year at the
+  nearest distance, scaled to this one (Riegel), corrected for a difference in climb (100 m =
+  0.2 km, measured on road courses with a learned grade curve), and moved by how your earlier
+  races went against that same estimate (25th, 50th and 75th percentile; −1, +1 and +3 % with
+  fewer than 5). For a trail or from 15 m/km: the races most like it in distance and climb.
+- **Parts** are every km, every 5 km, halves, or your own (`km name` lines). Each goal has a
+  pace and a race clock per part. Type a pace to set it yourself: the other parts take up the
+  difference, or the total time changes, as you choose.
+- **A faster second half** is a steady change of pace over the race, in percent.
+- **Course**: pick a saved route analysis (an earlier edition, or a GPX) and climbs get slower
+  paces, by your learned grade curve (`python -m myrun.routes learn`) or else by km-effort.
+- **Garmin PacePro**: any goal becomes a PacePro plan, split per km or by your parts. myrun
+  does not log in to Garmin. Without more setup you download the plan as JSON, in the form
+  Garmin Connect returns for its own plans (undocumented, and Connect has no import button).
+  With `races.pacepro: true` the page writes `<races.dir>/pacepro/<race>-<goal>.request.json`
+  (`{"at", "payload"}`) instead, and a job of yours posts the payload to Garmin Connect's
+  `/course-service/pacebands` and answers with `<race>-<goal>.result.json`:
+  `{"ok": true, "id", "url", "at"}` or `{"ok": false, "error", "at"}`.
+
+Plans are kept in `races.db`. The Races page and `python -m myrun.races show` give the goals.
+
 ### Race log from a CSV
 
 Without `races.dir`, a CSV you keep elsewhere works as a read-only race log. Your headers can be anything; the config maps them to myrun's field names. Only `name` and
@@ -230,6 +259,7 @@ keys are an error, so a typo is reported rather than ignored. Only `strava_db` i
 | `strava_db` | required | path of the statistics-for-strava SQLite file |
 | `cache_dir` | `~/.cache/myrun` | derived data (per-km heart rate); safe to delete |
 | `inputs.wellness_parquet`, `plan_csv`, `race_log_csv`, `garmin_activities` | unset | the optional inputs above |
+| `races.pacepro` | `false` | a job of yours sends PacePro requests to Garmin (see Race plan) |
 | `races.dir` | unset | folder of the race log myrun keeps (`races.db`, `diplomas/`); when set, `race_log_csv` is not read |
 | `race_log_columns`, `race_log_date_format` | see above | header mapping and date format (`%d/%m/%Y`) of a race log CSV |
 | `wellness_columns` | none | map your wellness headers to myrun's field names |
