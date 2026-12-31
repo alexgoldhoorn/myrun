@@ -6,11 +6,11 @@ from datetime import datetime, timedelta
 import pandas as pd
 import streamlit as st
 
-from myrun.races import match, pacepro, planner, store
+from myrun.races import compare, match, pacepro, planner, store
 from myrun.races.tools import clock, pace
 from myrun.routes import store as route_store
 from myrun.routes import terrain
-from myrun.ui import cards, common
+from myrun.ui import cards, common, race_charts, race_progress
 
 NEAR_KM = 0.10          # chosen: a saved route within 10 % of the distance can be the course
 SLOW_ANSWER = timedelta(minutes=3)
@@ -53,7 +53,8 @@ planned = races[(races["status"] == "planned") & (races["date"] >= today)].sort_
 
 # ---- which race --------------------------------------------------------------------------
 with st.expander("Add a race", expanded=planned.empty and "race" not in st.query_params):
-    with st.form("mr-plan-add", clear_on_submit=True):
+    # a new form after each race added: cleared then, and only then
+    with st.form(f"mr-plan-add-{st.session_state.setdefault('mr-plan-added', 0)}"):
         c1, c2, c3 = st.columns([3, 2, 2])
         new_name = c1.text_input("Name")
         new_date = c2.date_input("Date", value=today.date() + timedelta(days=28), format="YYYY-MM-DD")
@@ -66,12 +67,15 @@ with st.expander("Add a race", expanded=planned.empty and "race" not in st.query
             try:
                 added = store.add(cfg, {"name": new_name, "date": new_date, "type": new_type,
                                         "distance_km": new_km, "elevation_m": new_climb,
-                                        "start_time": new_start})
+                                        "start_time": new_start,
+                                        # today's race too: it is only just being planned
+                                        "status": "planned" if new_date >= today.date() else "done"})
             except store.RaceLogError as exc:
                 st.error(str(exc))
             else:
                 match.fill(cfg, added)                 # a race of today may have its run already
                 st.session_state["mr-plan-flash"] = f"Added {new_name} to the race log."
+                st.session_state["mr-plan-added"] += 1
                 st.query_params["race"] = str(added)
                 st.session_state.pop("mr-plan-race", None)
                 st.rerun()
@@ -84,11 +88,11 @@ if not choices:
     st.info("No race ahead in the race log. Add one above.")
     _finish()
 by_id = races.set_index("id")
-if st.session_state.get("mr-plan-race") not in choices:
-    st.session_state["mr-plan-race"] = (int(wanted) if wanted.isdigit() and int(wanted) in choices
-                                        else choices[0])
+# A first value goes in as the widget's own default, here and for the goal times. Set through
+# the session state it is sent once, and lost when a rerun cuts off the first run.
 race_id = st.selectbox(
     "Race", choices, key="mr-plan-race",
+    index=choices.index(int(wanted)) if wanted.isdigit() and int(wanted) in choices else 0,
     format_func=lambda i: f"{str(by_id.at[i, 'name']).strip()}, {by_id.at[i, 'date']:%a %d %b %Y}")
 if st.query_params.get("race") != str(race_id):
     st.query_params["race"] = str(race_id)
@@ -149,7 +153,7 @@ except planner.PlanError as exc:
     st.error(str(exc))
     _finish()
 hills = planner.climbs(course, table)
-climb = float(hills["d_plus_m"].sum()) if hills is not None else race["elevation_m"]
+climb = planner.total_climb(course) if hills is not None else race["elevation_m"]
 if hills is not None:
     st.caption("Climbs and descents are weighted with "
                + ("your own grade curve, learned from your runs." if curve is not None else
@@ -164,13 +168,23 @@ suggestion = planner.suggest(races[races["id"] != race_id], distance, climb, rac
 same_race = saved is not None and plan["distance_km"] == distance
 
 
+def _slot(goal: str, what: str) -> str:
+    return f"{_key(what)}-{goal}-{distance:g}"
+
+
 def _time_key(goal: str) -> str:
-    return f"{_key('time')}-{goal}-{distance:g}"
+    """Another key, so a fresh box, each time the page itself puts in another time."""
+    return f"{_slot(goal, 'time')}-{st.session_state.get(_slot(goal, 'turn'), 0)}"
 
 
-def _use_suggestion(times: dict, keys: dict) -> None:
-    for goal, key in keys.items():
-        st.session_state[key] = clock(times[goal])
+def _fill_in(goal: str, text: str) -> None:
+    st.session_state[_slot(goal, "turn")] = st.session_state.get(_slot(goal, "turn"), 0) + 1
+    st.session_state[_slot(goal, "filled")] = text
+
+
+def _use_suggestion(times: dict) -> None:
+    for goal in planner.GOALS:
+        _fill_in(goal, clock(times[goal]))
 
 
 goals, problems = {}, []
@@ -180,13 +194,12 @@ goal_columns = st.columns(3)
 for goal, column in zip(planner.GOALS, goal_columns):
     before = plan["goals"][goal]
     start = before["time_s"] if same_race else (suggestion or {}).get(goal)
+    filled = st.session_state.setdefault(_slot(goal, "filled"), _clock(start))
     # a time still as it was suggested follows a new suggestion (another course); a typed one stays
-    key, offered = _time_key(goal), f"{_key('offered')}-{goal}-{distance:g}"
-    if key not in st.session_state or (not same_race and st.session_state.get(offered)
-                                       == st.session_state[key]):
-        st.session_state[key] = st.session_state[offered] = _clock(start)
+    if not same_race and filled != _clock(start) and st.session_state.get(_time_key(goal)) == filled:
+        _fill_in(goal, _clock(start))
     typed = column.text_input(f"{goal}, {planner.GOAL_TEXT[goal]}", placeholder="h:mm:ss",
-                              key=_time_key(goal))
+                              value=st.session_state[_slot(goal, "filled")], key=_time_key(goal))
     faster = column.slider("Second half faster by (%)", -4.0, 4.0, float(before["finish_pct"]), 0.5,
                            format="%.1f",
                            key=f"{_key('finish')}-{goal}",
@@ -202,8 +215,9 @@ if suggestion:
     with st.container(horizontal=True, vertical_alignment="center"):
         st.caption("Suggested: " + ", ".join(f"{g} {clock(suggestion[g])}" for g in planner.GOALS)
                    + f". From {suggestion['basis']}.")
-        st.button("Use these times", on_click=_use_suggestion, type="tertiary",
-                  args=(suggestion, {g: _time_key(g) for g in planner.GOALS}))
+        if any(st.session_state[_time_key(g)] != clock(suggestion[g]) for g in planner.GOALS):
+            st.button("Use these times", on_click=_use_suggestion, type="tertiary",
+                      args=(suggestion,))
 else:
     st.caption("No suggestion: the race log has no result of the last year to work from"
                + (", or this race has no climb to compare by." if climb is None else "."))
@@ -213,6 +227,27 @@ st.subheader("Paces per part")
 hold = st.toggle("Keep the total time when I change a pace", value=bool(plan["hold_total"]),
                  key=_key("hold"),
                  help="On: the other parts take up the difference. Off: the total time changes.")
+
+
+def _forget_paces() -> None:
+    st.session_state[_key("pins")] = {g: {} for g in planner.GOALS}
+    st.session_state[_key("nonce")] += 1
+
+
+def _set_by_you() -> None:
+    """The paces set by hand, also of a goal they make impossible, and the way to drop them."""
+    names = dict(zip(planner.pin_keys(table), table["part"]))
+    by_hand = [f"{g} {names[k]} at {_pace(pins[g][k])}" for g in planner.GOALS if goals[g]["time_s"]
+               for k in names if k in pins[g]]
+    if by_hand:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.caption("Set by you: " + "; ".join(by_hand) + ".")
+            st.button("Work out all paces again", on_click=_forget_paces, type="tertiary")
+    else:
+        st.caption("Type in a pace column to set the pace of a part yourself.")
+
+
+st.session_state.setdefault(_key("nonce"), 0)
 schedules = {}
 for goal, column in zip(planner.GOALS, goal_columns):
     if not goals[goal]["time_s"]:
@@ -231,7 +266,10 @@ for goal, column in zip(planner.GOALS, goal_columns):
 for problem in problems:
     st.error(problem)
 if not schedules:
-    st.info("Give at least one goal time as h:mm:ss.")
+    if problems:
+        _set_by_you()
+    else:
+        st.info("Give at least one goal time as h:mm:ss.")
     _finish()
 order = [schedules[g].total_s for g in planner.GOALS if g in schedules]
 if order != sorted(order):
@@ -247,11 +285,10 @@ for goal, done in schedules.items():
     view[f"pace_{goal}"] = split["pace_s"].map(_pace)
     view[f"at_{goal}"] = split["cum_s"].map(_clock)
 
-nonce = st.session_state.setdefault(_key("nonce"), 0)
-editor = f"{_key('table')}-{nonce}"
+editor = f"{_key('table')}-{st.session_state[_key('nonce')]}"
 
 
-def _paces_changed(key: str, ends: list[float]) -> None:
+def _paces_changed(key: str, parts: list[str]) -> None:
     """Keep the typed paces as set by hand; an emptied cell is worked out again."""
     for position, cells in st.session_state[key]["edited_rows"].items():
         for column_name, value in cells.items():
@@ -261,17 +298,12 @@ def _paces_changed(key: str, ends: list[float]) -> None:
             except planner.PlanError as exc:
                 st.session_state["mr-plan-typo"] = str(exc)
                 continue
-            where = planner.pin_key(ends[int(position)])
+            where = parts[int(position)]
             if seconds is None:
                 st.session_state[_key("pins")][goal].pop(where, None)
             else:
                 st.session_state[_key("pins")][goal][where] = seconds
     st.session_state[_key("nonce")] += 1               # a fresh table, with the new numbers
-
-
-def _forget_paces() -> None:
-    st.session_state[_key("pins")] = {g: {} for g in planner.GOALS}
-    st.session_state[_key("nonce")] += 1
 
 
 typo = st.session_state.pop("mr-plan-typo", None)
@@ -288,16 +320,8 @@ for goal in schedules:
 st.data_editor(view, hide_index=True, key=editor, column_config=config,
                disabled=[c for c in view if not c.startswith("pace_")],
                height=min(35 * (len(view) + 1) + 3, 820),
-               on_change=_paces_changed, args=(editor, table["to_km"].tolist()))
-names = dict(zip(table["to_km"].map(planner.pin_key), table["part"]))
-by_hand = [f"{g} {names[k]} at {_pace(pins[g][k])}" for g, s in schedules.items()
-           for k in sorted(s.pinned, key=float)]
-if by_hand:
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.caption("Set by you: " + "; ".join(by_hand) + ".")
-        st.button("Work out all paces again", on_click=_forget_paces, type="tertiary")
-else:
-    st.caption("Type in a pace column to set the pace of a part yourself.")
+               on_change=_paces_changed, args=(editor, planner.pin_keys(table)))
+_set_by_you()
 
 if choice != "Every km":
     with st.expander("Every kilometre"):
@@ -311,10 +335,13 @@ if choice != "Every km":
                      column_config={"km": st.column_config.NumberColumn("km", format="%.2f")})
 
 # ---- save --------------------------------------------------------------------------------
-used = {planner.pin_key(k) for k in table["to_km"]}
+try:                                                   # the link is typed further down the page
+    typed_course = pacepro.course_id(st.session_state.get(_key("pp-course"), plan["garmin_course"] or ""))
+except planner.PlanError:
+    typed_course = plan["garmin_course"]
 now = {"distance_km": distance, "parts": choice, "marks": marks, "route": route,
-       "garmin_course": plan["garmin_course"], "hold_total": hold,
-       "goals": {g: {**goals[g], "paces": {k: v for k, v in pins[g].items() if k in used},
+       "garmin_course": typed_course, "hold_total": hold,
+       "goals": {g: {**goals[g], "paces": dict(pins[g]),
                      "total_s": schedules[g].total_s if g in schedules else None}
                  for g in planner.GOALS}}
 
@@ -322,6 +349,8 @@ now = {"distance_km": distance, "parts": choice, "marks": marks, "route": route,
 def _save(values: dict) -> None:
     store.save_plan(cfg, race_id, values)
     store.update(cfg, race_id, {"distance_km": values["distance_km"]}, only_empty=True)
+    for goal in planner.GOALS:                         # what a box starts with when it comes back
+        st.session_state[_slot(goal, "filled")] = _clock(values["goals"][goal]["time_s"])
 
 
 with st.container(horizontal=True, vertical_alignment="center"):
@@ -335,6 +364,57 @@ with st.container(horizontal=True, vertical_alignment="center"):
                        file_name=f"race-plan-{race['date']}.csv", mime="text/csv")
     if saved is None or json.loads(json.dumps(now)) != saved:
         st.caption("Not saved yet." if saved is None else "Changed since you saved it.")
+
+# ---- against earlier races ---------------------------------------------------------------
+found = compare.earlier(races, race, distance, climb)
+if len(found):
+    st.subheader("Against earlier races")
+    runs = found.set_index("id")
+    against = st.multiselect(
+        "Earlier races", runs.index.tolist(), key=f"{_key('against')}-{distance:g}",
+        default=compare.first_choice(found, distance), max_selections=compare.SHOWN,
+        format_func=lambda i: f"{runs.at[i, 'name']} {runs.at[i, 'date']:%Y}, {clock(runs.at[i, 'time_s'])}",
+        help="At first: the last editions of this race and your best at about this distance.")
+    rows, recordings = [], {}
+    for i in against:
+        run = runs.loc[i]
+        # the goals come first: on a phone the last columns are off the screen
+        rows.append({"Race": f"{run['name']} {run['date']:%Y}", "Time": clock(run["time_s"]),
+                     **{g: race_progress._signed(done.total_s - run["scaled_s"])
+                        for g, done in schedules.items()},
+                     "Scaled": _clock(run["scaled_s"]),
+                     "Pace": pace(run["time_s"], run["km"]).removesuffix("/km"),
+                     "km": f"{run['km']:g}",
+                     "D+ m": "" if pd.isna(run["climb_m"]) else f"{run['climb_m']:.0f}"})
+        if run["activity_id"]:
+            stream = common.cached("streams", cfg, run["activity_id"])
+            each = compare.part_paces(compare.recorded(stream, run["km"], run["time_s"]), table)
+            if each is not None:
+                label = f"{run['name']} {run['date']:%Y}"
+                if label in recordings:                    # the same name twice in one year
+                    label = f"{run['name']} {run['date']:%d %b %Y}"
+                recordings[label] = list(each)
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, column_config={
+            "Scaled": st.column_config.TextColumn(
+                help="That result on this distance and, where both are known, this climb."),
+            **{g: st.column_config.TextColumn(f"Goal {g}", help="Against the scaled time. "
+                                              "Minus: the goal is faster.") for g in schedules}})
+        st.caption("The goals against each result, scaled to this distance and climb: minus is faster.")
+    if recordings:
+        shown = st.segmented_control("Goal in the chart", list(schedules), default=next(iter(schedules)),
+                                     key=_key("against-goal")) or next(iter(schedules))
+        lines = [(f"Goal {shown}", planner.splits(schedules[shown], table["to_km"])["pace_s"].tolist()),
+                 *recordings.items()]
+        st.plotly_chart(race_charts.plan_paces(table["part"].tolist(), lines), key=_key("against-chart"))
+        st.caption("Higher is faster. Earlier races as your watch recorded them, stretched to the "
+                   "official distance and time.")
+        with st.expander("Paces as a table"):
+            st.dataframe(pd.DataFrame({"Part": table["part"], **{n: [_pace(p) for p in v] for n, v in lines}}),
+                         hide_index=True)
+    elif rows:
+        st.caption("No pace per part: none of these races has a recording of about this distance "
+                   "that matches its result.")
 
 # ---- PacePro -----------------------------------------------------------------------------
 st.subheader("Garmin PacePro")
@@ -375,7 +455,7 @@ if cfg.pacepro:
             st.rerun()                                 # answered: stop asking every 2 seconds
         if answer["state"] == "waiting":
             if datetime.now() - answer["since"] > SLOW_ANSWER:
-                st.warning(f"No answer since {answer['since']:%H:%M}: the job that sends PacePro "
+                st.warning(f"No answer since {answer['since']:%a %H:%M}: the job that sends PacePro "
                            "plans to Garmin does not seem to run.")
             else:
                 st.info("Making the plan in Garmin Connect…")

@@ -68,14 +68,19 @@ def _pace_points(labels: list[str], paces, texts: list[str], hover: list[str], h
         x=labels, y=list(paces), mode="lines+markers+text", text=texts, textposition="top center",
         marker={"size": 11}, customdata=hover, hovertemplate="%{x}<br>%{customdata}<extra></extra>"))
     theme.style(fig, height=height)
+    _pace_axis(fig, paces)
+    fig.update_xaxes(title_text=None, type="category")
+    return fig
+
+
+def _pace_axis(fig: go.Figure, paces) -> None:
+    """A pace axis with a few round labels, however close together the paces are."""
     low, high = min(paces), max(paces)
     pad = max((high - low) * 0.35, 6)
     step = next(s for s in (5, 10, 15, 30, 60, 120) if (high - low + 2 * pad) / s <= 5)
     ticks = [t for t in range(0, int(high + pad) + step, step) if low - pad * 1.6 <= t <= high + pad]
     fig.update_yaxes(title_text="Pace (min/km)", range=[high + pad, low - pad * 1.6],
                      tickmode="array", tickvals=ticks, ticktext=[fmt.duration(t) for t in ticks])
-    fig.update_xaxes(title_text=None, type="category")
-    return fig
 
 
 def edition_paces(series: pd.DataFrame) -> go.Figure:
@@ -173,4 +178,24 @@ def against_expected(frame: pd.DataFrame, x: str) -> go.Figure:
     fig.update_yaxes(title_text="Against expected (up = faster)", ticksuffix=" %",
                      autorange="reversed")
     fig.update_xaxes(title_text="Temperature at the start (°C)" if x == "temp_c" else None)
+    return fig
+
+
+# The goal is a plain line; each earlier race has its own marker and dash, since colour alone
+# should not tell them apart.
+_COMPARED = (("circle", "solid"), ("diamond", "dash"), ("square", "dot"), ("cross", "dashdot"))
+
+
+def plan_paces(labels: list[str], lines: list[tuple[str, list[float]]]) -> go.Figure:
+    """Pace per part of a goal (the first line) and of earlier races; higher is faster."""
+    fig = go.Figure()
+    for (name, paces), (symbol, dash) in zip(lines, _COMPARED):
+        fig.add_trace(go.Scatter(
+            x=labels, y=list(paces), mode="lines+markers", name=name,
+            line={"dash": dash, "width": 2 if fig.data else 3}, marker={"symbol": symbol, "size": 8},
+            customdata=_pace_text(paces), hovertemplate="%{customdata} /km"))
+    theme.style(fig, height=HEIGHT)
+    _pace_axis(fig, [p for _, paces in lines for p in paces])
+    fig.update_xaxes(title_text=None, type="category")
+    fig.update_layout(hovermode="x unified")
     return fig

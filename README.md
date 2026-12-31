@@ -166,6 +166,11 @@ all goes well, B realistic, C still content.
 - **A faster second half** is a steady change of pace over the race, in percent.
 - **Course**: pick a saved route analysis (an earlier edition, or a GPX) and climbs get slower
   paces, by your learned grade curve (`python -m myrun.routes learn`) or else by km-effort.
+- **Against earlier races**: the last editions of the race (matched by name and distance) and
+  your best results at about the distance, or others you pick. Each result is scaled to this
+  distance and climb and set against the goals; a chart shows a goal's pace per part next to
+  what your watch recorded then. A recording more than 5 % off the official distance or time
+  (a warm-up in it, a watch stopped late) is left out of the chart.
 - **Garmin PacePro**: any goal becomes a PacePro plan, split per km or by your parts. myrun
   does not log in to Garmin. Without more setup you download the plan as JSON, in the form
   Garmin Connect returns for its own plans (undocumented, and Connect has no import button).

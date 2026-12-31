@@ -15,9 +15,8 @@ def log(cfg, tmp_path):
     return replace(cfg, races_dir=tmp_path / "races", pacepro=True)
 
 
-def goal(time_s, finish_pct=0.0, **paces):
-    return {"time_s": time_s, "finish_pct": finish_pct,
-            "paces": {k.removeprefix("km").replace("_", "."): v for k, v in paces.items()}}
+def goal(time_s, finish_pct=0.0, paces=None):
+    return {"time_s": time_s, "finish_pct": finish_pct, "paces": paces or {}}
 
 
 def hill(length_m=10_000, top_m=5_000, grade=0.05):
@@ -67,39 +66,39 @@ def test_faster_second_half():
 
 def test_a_set_pace_is_kept_and_the_rest_takes_the_difference():
     table = planner.parts(10, "Every km")
-    done = planner.schedule(planner.flat_course(10), table, goal(2400, km1_00=250))
+    done = planner.schedule(planner.flat_course(10), table, goal(2400, paces={"0.00-1.00": 250}))
     paces = planner.splits(done, table["to_km"])["pace_s"].to_numpy()
     assert paces[0] == pytest.approx(250)
     assert paces[1:] == pytest.approx((2400 - 250) / 9)
     assert done.total_s == pytest.approx(2400)
-    assert done.pinned == {"1.00"}
+    assert done.pinned == {"0.00-1.00"}
 
 
 def test_a_set_pace_moves_the_total_when_it_is_not_held():
     table = planner.parts(10, "Every km")
-    done = planner.schedule(planner.flat_course(10), table, goal(2400, km1_00=250), hold_total=False)
+    done = planner.schedule(planner.flat_course(10), table, goal(2400, paces={"0.00-1.00": 250}), hold_total=False)
     assert done.total_s == pytest.approx(2410)
     assert planner.splits(done, table["to_km"])["pace_s"].to_numpy()[1:] == pytest.approx(240)
 
 
 def test_all_paces_set_make_the_total():
     done = planner.schedule(planner.flat_course(10), planner.parts(10, "Halves"),
-                            goal(2400, km5_00=250, km10_00=230))
+                            goal(2400, paces={"0.00-5.00": 250, "5.00-10.00": 230}))
     assert done.total_s == pytest.approx(2400)
     done = planner.schedule(planner.flat_course(10), planner.parts(10, "Halves"),
-                            goal(2400, km5_00=250, km10_00=240))
+                            goal(2400, paces={"0.00-5.00": 250, "5.00-10.00": 240}))
     assert done.total_s == pytest.approx(2450)
 
 
 def test_paces_that_leave_no_time_are_refused():
     with pytest.raises(planner.PlanError, match="too little time"):
-        planner.schedule(planner.flat_course(10), planner.parts(10, "Halves"), goal(2400, km5_00=460))
+        planner.schedule(planner.flat_course(10), planner.parts(10, "Halves"), goal(2400, paces={"0.00-5.00": 460}))
     with pytest.raises(planner.PlanError):
         planner.schedule(planner.flat_course(10), planner.parts(10, "Halves"), goal(None))
 
 
 def test_a_pace_for_a_part_that_is_gone_is_ignored():
-    done = planner.schedule(planner.flat_course(10), planner.parts(10, "Halves"), goal(2400, km1_00=250))
+    done = planner.schedule(planner.flat_course(10), planner.parts(10, "Halves"), goal(2400, paces={"0.00-1.00": 250}))
     assert not done.pinned and float(done.at(5)) == pytest.approx(1200)
 
 
@@ -269,3 +268,23 @@ def test_request_and_answer(log):
     assert pacepro.status(log, 3, "A")["state"] == "waiting" and not answer.exists()
     with pytest.raises(planner.PlanError):
         pacepro.status(log, 3, "../x")
+
+
+def test_a_set_pace_stays_with_its_part():
+    """km 4-5 at 3:45 says nothing about the pace of 0-5 km."""
+    paces = {"4.00-5.00": 225.0}
+    done = planner.schedule(planner.flat_course(10), planner.parts(10, "Every km"), goal(2400, paces=paces))
+    assert done.pinned == {"4.00-5.00"}
+    halves = planner.schedule(planner.flat_course(10), planner.parts(10, "Halves"), goal(2400, paces=paces))
+    assert not halves.pinned and float(halves.at(5)) == pytest.approx(1200)
+
+
+def test_two_parts_of_one_name_are_told_apart():
+    table = planner.parts(20, "My own", "5 Aid station\n10 Top\n15 Aid station")
+    assert table["part"].tolist() == ["Aid station (5 km)", "Top", "Aid station (15 km)", "Finish"]
+
+
+def test_the_climb_does_not_depend_on_the_parts():
+    course = planner.route_course(hill(), 10.0)
+    assert planner.total_climb(course) == pytest.approx(50)
+    assert planner.total_climb(planner.flat_course(10.0)) is None

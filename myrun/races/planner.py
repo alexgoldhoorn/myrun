@@ -148,6 +148,9 @@ def parts(distance_km: float, choice: str, marks: str = "") -> pd.DataFrame:
             kept.append((km, name))
             last = km
     kept.append((distance_km, "Finish" if choice == "My own" else ""))
+    names = [name for _, name in kept]                  # two aid stations are two parts
+    kept = [(km, f"{name} ({_km(km)} km)" if name and names.count(name) > 1 else name)
+            for km, name in kept]
     rows, start = [], 0.0
     for km, name in kept:
         rows.append({"part": name if choice == "My own" else f"{_km(start)}-{_km(km)} km",
@@ -160,9 +163,14 @@ def _km(km: float) -> str:
     return f"{km:.2f}".rstrip("0").rstrip(".")
 
 
-def pin_key(to_km: float) -> str:
-    """How a pace set by hand names its part: the km where the part ends."""
-    return f"{to_km:.2f}"
+def pin_key(from_km: float, to_km: float) -> str:
+    """How a pace set by hand names its part. Both ends, so a pace for km 4-5 is not taken for
+    the pace of 0-5 km when the race is cut into other parts."""
+    return f"{from_km:.2f}-{to_km:.2f}"
+
+
+def pin_keys(table: pd.DataFrame) -> list[str]:
+    return [pin_key(a, b) for a, b in zip(table["from_km"], table["to_km"])]
 
 
 # ---- times --------------------------------------------------------------------------------
@@ -205,7 +213,8 @@ def schedule(course: Course, table: pd.DataFrame, goal: dict, hold_total: bool =
     share = np.diff(np.interp(edges, course.km, weight))
     length = np.diff(edges)
     fixed = goal.get("paces") or {}
-    pinned = np.array([fixed.get(pin_key(km)) or np.nan for km in ends], dtype=float) * length
+    keys = pin_keys(table)
+    pinned = np.array([fixed.get(key) or np.nan for key in keys], dtype=float) * length
     is_pinned = np.isfinite(pinned)
     even = share / share.sum() * total
     if hold_total and is_pinned.any():
@@ -225,7 +234,7 @@ def schedule(course: Course, table: pd.DataFrame, goal: dict, hold_total: bool =
     part = np.clip(np.searchsorted(edges, grid, side="left") - 1, 0, len(ends) - 1)
     before = np.concatenate([[0.0], np.cumsum(seconds)])
     times = before[part] + (at - begin[part]) / share[part] * seconds[part]
-    return Schedule(grid, times, frozenset(pin_key(k) for k, p in zip(ends, is_pinned) if p))
+    return Schedule(grid, times, frozenset(k for k, p in zip(keys, is_pinned) if p))
 
 
 def splits(plan_schedule: Schedule, ends) -> pd.DataFrame:
@@ -253,6 +262,11 @@ def climbs(course: Course, table: pd.DataFrame) -> pd.DataFrame | None:
         up, down = climb_totals(inside) if len(inside) > 1 else (0.0, 0.0)
         rows.append({"d_plus_m": up, "d_minus_m": down})
     return pd.DataFrame(rows, index=table.index)
+
+
+def total_climb(course: Course) -> float | None:
+    """The climb of the whole course: not the sum over the parts, which depends on the cuts."""
+    return None if course.points is None else float(climb_totals(course.points["ele"].to_numpy(float))[0])
 
 
 def goals_text(plan: dict | None) -> list[tuple[str, str]]:
@@ -316,19 +330,29 @@ def _rounded(seconds: float) -> float:
     return float(round(seconds / step) * step)
 
 
+def is_hilly(kind, distance_km: float, climb_m) -> bool:
+    """Whether a race is compared by km-effort rather than as a road race."""
+    climb = 0.0 if store.is_empty(climb_m) else float(climb_m)
+    return kind in ("trail", "mixed") or climb / distance_km >= HILLY_M_PER_KM
+
+
+def climb_factor(extra_m_per_km: float) -> float:
+    """How much slower a road race gets with this much more climb per km (below 1: less)."""
+    return 1 + extra_m_per_km / 100 * ROAD_KM_PER_100M
+
+
 def suggest(races: pd.DataFrame, distance_km: float | None, climb_m: float | None = None,
             kind: str | None = None, today: pd.Timestamp | None = None) -> dict | None:
     """{"A", "B", "C": seconds, "basis": text} from your own results, or None.
 
     On the road: your best result of the last year at the nearest distance, scaled to this
     one (Riegel), corrected for the difference in climb, and moved by how your races ended up
-    against that same estimate before (the 25th, 50th and 75th percentile). On a trail or a hilly course: the pace per km-effort of
-    the races most like it."""
+    against that same estimate before (the 25th, 50th and 75th percentile). On a trail or a
+    hilly course: the pace per km-effort of the races most like it."""
     if not distance_km or races is None or races.empty:
         return None
     today = (today or pd.Timestamp.now()).normalize() + pd.Timedelta(days=1)   # today's race counts
-    hilly = kind in ("trail", "mixed") or (climb_m or 0) / distance_km >= HILLY_M_PER_KM
-    if hilly:
+    if is_hilly(kind, distance_km, climb_m):
         if climb_m is None:
             return None
         alike = similar.races_like(races[races["status"] == "done"], distance_km, climb_m)
@@ -347,7 +371,7 @@ def suggest(races: pd.DataFrame, distance_km: float | None, climb_m: float | Non
         best_climb = races.loc[races["id"] == best["id"], "elevation_m"].iloc[0]
         if not store.is_empty(climb_m) and not store.is_empty(best_climb):
             extra = climb_m / distance_km - best_climb / result_km         # m per km
-            expected *= 1 + extra / 100 * ROAD_KM_PER_100M
+            expected *= climb_factor(extra)
             if abs(extra) >= 1:
                 basis += f", corrected for {abs(extra):.0f} m/km {'more' if extra > 0 else 'less'} climb"
         past = context.predictions(races)["diff_pct"]
